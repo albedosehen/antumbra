@@ -977,7 +977,17 @@ mod tests {
                 .is_err_and(|e| e.to_string().contains("expired")),
             "the engine now leaves an ended session when it is invalidated: {owner:?}"
         );
-        // Only a record signing in again brings the connection back.
+        // Only a record signing in again brings the connection back, and only
+        // for that session's second: SurrealDB 4 ends a statement that runs
+        // past it, and applying the whole schema takes longer than that in a
+        // debug build. So the endless definition goes back in one statement
+        // first, and a record signs in under it before the schema is applied.
+        store.signin(&tenant, &user).await?;
+        store.signin_root().await?;
+        let endless = tenant_access_embedded().to_surql_overwrite().map_err(map)?;
+        store
+            .query_rows::<serde_json::Value>(&endless, nothing())
+            .await?;
         store.signin(&tenant, &user).await?;
         store.signin_root().await?;
 
