@@ -876,6 +876,179 @@ td .id {
   font-weight: 600;
 }
 
+/* Tags: browsing memories by what they carry, a group of chips for each kind
+   of tag. A chosen chip is filled; its count is quieter than its name. */
+.tag-panel {
+  margin: 0 0 24px;
+  padding: 16px 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  background: var(--surface);
+}
+
+.tag-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  margin-bottom: 16px;
+}
+
+.tag-panel-title {
+  margin: 0;
+  font-size: var(--t-m);
+  font-weight: 600;
+}
+
+.tag-panel-head p {
+  margin: 0;
+}
+
+.tag-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 16px 32px;
+}
+
+.tag-group {
+  min-width: 0;
+}
+
+.tag-group > button.link {
+  margin-top: 8px;
+}
+
+.tag-group-title {
+  margin: 0 0 8px;
+  font-size: var(--t-s);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+button.chip,
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--ink);
+  font-size: var(--t-s);
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.4;
+  text-align: left;
+}
+
+.chip-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+button.chip:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+button.chip[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.chip-count {
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.memory-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.memory-tags button.chip {
+  min-height: 28px;
+  padding: 2px 10px;
+}
+
+/* A memory's tags being edited: each with its own way to take it away, and
+   a field to add more. Set off by a rule inside the card, as relations are. */
+.tag-editor {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.tag-editor p {
+  margin: 0;
+}
+
+.chip.static {
+  padding-right: 4px;
+}
+
+button.chip-remove {
+  min-height: 0;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--t-m);
+  line-height: 1;
+}
+
+button.chip-remove:hover {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.tag-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.tag-add input[type="text"] {
+  flex: 1 1 16rem;
+  width: auto;
+  min-width: 0;
+}
+
+/* A finger needs more room than a pointer. */
+@media (pointer: coarse) {
+  button.chip,
+  .memory-tags button.chip {
+    min-height: 44px;
+  }
+
+  button.chip-remove {
+    width: 44px;
+    height: 44px;
+  }
+}
+
 .more {
   margin-top: 16px;
 }

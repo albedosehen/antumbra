@@ -26,6 +26,13 @@ pub(super) struct StoreParams {
     /// (the session-start hook checks the commit against HEAD and whether the
     /// branch still exists). Omit for memories that are not about code.
     pub(super) provenance: Option<ProvenanceParams>,
+    /// A few tags for what the memory is about, a word or two each
+    /// (`compartments`, `session-start`). Where it applies (the repository
+    /// in `provenance`, else this machine) and what kind of note it is
+    /// (`decision`, `bug`, `convention`, ...) are tagged for you. Lowercased;
+    /// what cannot be a tag is passed over.
+    #[serde(default)]
+    pub(super) tags: Option<Vec<String>>,
 }
 
 /// A git anchor as the caller states it; becomes one `git:` evidence entry.
@@ -52,6 +59,9 @@ pub(super) struct StoredOut {
     /// ones it came close to. Absent when none was close enough.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) linked: Vec<String>,
+    /// The tags the memory carries: those it was given and those read off it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) tags: Vec<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -87,6 +97,11 @@ pub(super) struct RecallParams {
     /// can return fewer than `top_k`, and `list_memories` with `host` reads
     /// them all.
     pub(super) host: Option<String>,
+    /// Only memories carrying every one of these tags (`oneiriq:antumbra`,
+    /// `decision`, `hooks`), as `memory_tags` lists them. Drawn from a wider
+    /// pool, as `host` is.
+    #[serde(default)]
+    pub(super) tags: Option<Vec<String>>,
     /// The client session this recall is for. The hooks pass their session
     /// id, so when the turn ends the system can judge which of what it was
     /// shown the work drew on. An agent may leave it out.
@@ -108,6 +123,10 @@ pub(super) struct ListParams {
     /// With `limit`, how many of the most recently updated to skip: the
     /// previous page's offset plus its length. Default 0.
     pub(super) offset: Option<u32>,
+    /// Only memories carrying every one of these tags, as `memory_tags`
+    /// lists them.
+    #[serde(default)]
+    pub(super) tags: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -186,6 +205,11 @@ pub(super) struct MemoryView {
     /// `reinforcement`, this is what lets a memory serve as a counter that also
     /// says when it last counted, which is how skill usage is kept.
     pub(super) updated_at: String,
+    /// Its tags: where it applies (a repository as `org:name`, else the
+    /// machine it was written on), what kind of note it is, then what it is
+    /// about. Absent when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) tags: Vec<String>,
 }
 
 /// A memory's git anchor as returned to a caller.
@@ -229,6 +253,7 @@ impl From<&Memory> for MemoryView {
             strength: None,
             content_chars: m.content.chars().count() as u32,
             truncated: false,
+            tags: antumbra_core::tags::names(m),
         }
     }
 }

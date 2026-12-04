@@ -264,6 +264,7 @@ dependencies = [
 name = "antumbra-core"
 version = "0.5.3"
 dependencies = [
+ "aho-corasick",
  "anyhow",
  "async-trait",
  "chrono",

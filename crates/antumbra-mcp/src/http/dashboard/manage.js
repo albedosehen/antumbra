@@ -698,10 +698,11 @@ function startManage() {
     "memory-new",
     "Storing",
     "Stored.",
-    (v) => call("store_memory", { content: v.content.trim(), network: v.network }),
+    (v) => call("store_memory", { content: v.content.trim(), network: v.network, tags: typedTags(v.tags) }),
     async () => {
       await section(byId("stats"), loadStats);
       if (state.memory.view) await section(byId("memories"), () => runMemory(state.memory.view));
+      if (tagsWanted()) await section(byId("tag-groups"), loadTags);
     },
   );
   wireForm(

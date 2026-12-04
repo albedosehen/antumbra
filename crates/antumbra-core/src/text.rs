@@ -1,8 +1,37 @@
 //! Cutting text by characters, not bytes. Four crates each wrote the
 //! character-boundary cut, and that is the kind of helper one copy gets wrong:
 //! a byte-indexed slice panics in the middle of a multi-byte character.
+//!
+//! Also the whole-word phrase match the cue readers share
+//! (`behavior::candidate`, `tags`).
 
 use std::borrow::Cow;
+
+/// Whether `c` is part of a word: a letter, a digit or `_`.
+pub fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Whether `text` has `phrase` as a whole word or phrase, not inside another
+/// word: `rule` is not found in `ruler`. `text` is already lowercased, and
+/// `phrase` is ASCII, so each end of a find is a character boundary.
+pub fn has_phrase(text: &str, phrase: &str) -> bool {
+    let mut from = 0;
+    while let Some(i) = text[from..].find(phrase) {
+        let start = from + i;
+        let end = start + phrase.len();
+        let before = text[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !is_word(c));
+        let after = text[end..].chars().next().is_none_or(|c| !is_word(c));
+        if before && after {
+            return true;
+        }
+        from = end;
+    }
+    false
+}
 
 /// The leading `n` characters of `text` as a slice: no allocation, and the cut
 /// lands on a `char` boundary by construction (`char_indices` yields only

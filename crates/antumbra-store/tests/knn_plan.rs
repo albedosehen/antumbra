@@ -43,6 +43,7 @@ fn trace(id: &str, tenant: &TenantId, embedding: Vec<f32>) -> Memory {
         author: None,
         author_host: None,
         status: Default::default(),
+        tags: Vec::new(),
         created_at: Utc::now(),
         updated_at: Utc::now(),
         deleted_at: None,
