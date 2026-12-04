@@ -6,12 +6,12 @@ use serde::de::DeserializeOwned;
 use surql::connection::auth::{DatabaseCredentials, RootCredentials, ScopeCredentials};
 use surql::connection::config::EXPERIMENTAL_UPGRADE_FROM_3X;
 use surql::connection::ConnectionConfig;
-use surql::SurqlError;
 use surql::query::builder::Query;
 use surql::query::crud::{get_record, query_records, upsert_record};
 use surql::types::operators::Operator;
 use surql::types::RecordID;
 use surql::DatabaseClient;
+use surql::SurqlError;
 
 use antumbra_core::{AntumbraError, Result, TenantId, UserId};
 
