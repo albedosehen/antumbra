@@ -99,6 +99,7 @@ async fn store_recall_reinforce_list_forget_roundtrip() -> anyhow::Result<()> {
 
     let stored = s
         .store_memory(Parameters(StoreParams {
+            tags: None,
             provenance: None,
             content: "In acme-api use deno install, not npm".into(),
             network: "opinion".into(),
@@ -113,6 +114,7 @@ async fn store_recall_reinforce_list_forget_roundtrip() -> anyhow::Result<()> {
 
     let recalled = s
         .recall_memories(Parameters(RecallParams {
+            tags: None,
             host: None,
             repo: None,
             branch: None,
@@ -137,6 +139,7 @@ async fn store_recall_reinforce_list_forget_roundtrip() -> anyhow::Result<()> {
 
     let listed = s
         .list_memories(Parameters(ListParams {
+            tags: None,
             host: None,
             network: None,
             limit: None,
@@ -149,6 +152,7 @@ async fn store_recall_reinforce_list_forget_roundtrip() -> anyhow::Result<()> {
         .await?;
     assert!(s
         .list_memories(Parameters(ListParams {
+            tags: None,
             host: None,
             network: None,
             limit: None,
@@ -171,6 +175,7 @@ async fn a_view_says_when_a_memory_was_last_written_and_reinforcing_moves_it() -
     let said = |e: ErrorData| anyhow::anyhow!("{e:?}");
     let stored = s
         .store_memory(Parameters(StoreParams {
+            tags: None,
             provenance: None,
             content: "[skill-use:deploy] deploy".into(),
             network: "world".into(),
@@ -191,6 +196,7 @@ async fn a_view_says_when_a_memory_was_last_written_and_reinforcing_moves_it() -
     };
     let list = || {
         s.list_memories(Parameters(ListParams {
+            tags: None,
             host: None,
             network: None,
             limit: None,
@@ -227,6 +233,7 @@ async fn a_recall_scores_each_memory_and_the_score_follows_it_through_the_demoti
     let said = |e: ErrorData| anyhow::anyhow!("{e:?}");
     let store = |content: &str, repo: &str| {
         s.store_memory(Parameters(StoreParams {
+            tags: None,
             provenance: Some(ProvenanceParams {
                 repo: repo.into(),
                 commit: "abc1234".into(),
@@ -255,6 +262,7 @@ async fn a_recall_scores_each_memory_and_the_score_follows_it_through_the_demoti
 
     let recalled = s
         .recall_memories(Parameters(RecallParams {
+            tags: None,
             host: None,
             repo: Some("github.com/me/here".into()),
             branch: Some("main".into()),
@@ -306,6 +314,7 @@ async fn seed_and_recall(s: &McpServer, query: &str) -> anyhow::Result<Vec<Strin
         "a fourth note mentioning npm dependencies loosely",
     ] {
         s.store_memory(Parameters(StoreParams {
+            tags: None,
             provenance: None,
             content: content.into(),
             network: "world".into(),
@@ -317,6 +326,7 @@ async fn seed_and_recall(s: &McpServer, query: &str) -> anyhow::Result<Vec<Strin
         .await?;
     }
     Ok(s.recall_memories(Parameters(RecallParams {
+        tags: None,
         host: None,
         repo: None,
         branch: None,
@@ -423,6 +433,7 @@ async fn rerank_reorders_document_chunks_too() -> anyhow::Result<()> {
 async fn relate_and_get_neighbors() -> anyhow::Result<()> {
     let s = server().await?;
     let store = |content: &str| StoreParams {
+        tags: None,
         provenance: None,
         content: content.into(),
         network: "world".into(),
@@ -697,6 +708,7 @@ mod handoff;
 mod lifecycle;
 mod pull;
 mod relic_pages;
+mod tags;
 mod workspace;
 mod written_from;
 

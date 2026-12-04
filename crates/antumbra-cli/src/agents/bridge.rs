@@ -60,7 +60,9 @@ repository pass repo (host/org/name) and branch. Before you finish, store what t
 learned that the code does not say with store_memory: decisions and the reasons for them, the \
 user's corrections and preferences, conventions, bugs and incidents, and results you verified. \
 Pick the network: world (facts), bank (experiences), opinion (judgments and preferences). For \
-anything about code, pass provenance {repo, commit, branch}. When the user states or corrects how \
+anything about code, pass provenance {repo, commit, branch}. Pass tags, a word or two each, for \
+what it is about; where it applies and what kind of note it is are tagged for you, and \
+recall_memories narrows by tags too. When the user states or corrects how \
 an agent should act, also call record_behavior. When your work proves a recalled memory right or \
 wrong, call reinforce_memory or penalize_memory with its id.";
 

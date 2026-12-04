@@ -53,6 +53,7 @@ pub mod secrets;
 pub mod shadow;
 pub mod slice;
 pub mod stats;
+pub mod tags;
 pub mod text;
 pub mod trust;
 pub mod usage;

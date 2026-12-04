@@ -15,6 +15,7 @@
 <script src="dashboard/shell.js" defer></script>
 <script src="dashboard/manage.js" defer></script>
 <script src="dashboard/bring.js" defer></script>
+<script src="dashboard/tags.js" defer></script>
 </head>
 <body>
 
@@ -163,6 +164,8 @@
         <form id="memory-new" class="write">
           <label for="memory-content">What to remember</label>
           <textarea id="memory-content" name="content" rows="3" required></textarea>
+          <label for="memory-tags">Tags <span class="muted">(what it is about, separated by commas; where it applies and its kind are tagged for you)</span></label>
+          <input id="memory-tags" name="tags" type="text" autocomplete="off" placeholder="hooks, session-start">
           <div class="write-row">
             <fieldset class="segmented">
               <legend class="visually-hidden">Network</legend>
@@ -187,6 +190,14 @@
         <button type="submit">Recall</button>
         <button id="browse" type="button" class="quiet">List all</button>
       </form>
+      <section class="tag-panel" aria-labelledby="h-tags">
+        <div class="tag-panel-head">
+          <h4 id="h-tags" class="tag-panel-title">Browse by tag</h4>
+          <p id="tag-summary" class="muted small" aria-live="polite"></p>
+          <button id="tag-clear" type="button" class="link" hidden>Clear tags</button>
+        </div>
+        <div id="tag-groups" class="tag-groups"></div>
+      </section>
       <p id="memory-note" class="note small" hidden></p>
       <ol id="memories" class="memories"></ol>
       <button id="more" type="button" class="quiet more" hidden></button>
@@ -528,6 +539,7 @@
               <div class="write"><label for="bring-compartment">Compartment</label><select id="bring-compartment" name="compartment"></select></div>
               <div class="write"><label for="bring-host">Written on</label><select id="bring-host" name="host"></select></div>
               <div class="write"><label for="bring-month">Month</label><select id="bring-month" name="month"></select></div>
+              <div class="write"><label for="bring-tag">Tag</label><select id="bring-tag" name="tag"></select></div>
               <div class="write"><label for="bring-contains">Says</label><input id="bring-contains" name="contains" type="text" placeholder="words it holds"></div>
             </div>
             <div class="write-row">
