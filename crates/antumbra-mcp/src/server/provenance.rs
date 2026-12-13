@@ -276,6 +276,7 @@ mod tests {
     ) -> anyhow::Result<String> {
         let stored = s
             .store_memory(Parameters(StoreParams {
+                tags: None,
                 provenance: Some(ProvenanceParams {
                     repo: repo.into(),
                     commit: "b697da7".into(),
@@ -317,6 +318,7 @@ mod tests {
     async fn scope_from_main(s: &McpServer) -> anyhow::Result<Option<String>> {
         let recalled = s
             .recall_memories(Parameters(RecallParams {
+                tags: None,
                 host: None,
                 repo: Some(REPO.into()),
                 branch: Some("main".into()),

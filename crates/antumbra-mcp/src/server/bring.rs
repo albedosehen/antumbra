@@ -41,6 +41,9 @@ pub(super) struct BringFilter {
     /// The month a memory was written, as `2026-11`.
     #[serde(default)]
     pub(super) month: Option<String>,
+    /// A tag a memory carries, as `memory_tags` lists them.
+    #[serde(default)]
+    pub(super) tag: Option<String>,
     /// Text a memory holds, in any case.
     #[serde(default)]
     pub(super) contains: Option<String>,
@@ -92,6 +95,9 @@ pub(super) struct CandidateView {
     pub(super) host: Option<String>,
     pub(super) created_at: String,
     pub(super) reinforcement: u32,
+    /// Its tags, as `memory_tags` lists them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) tags: Vec<String>,
     /// What was decided, when anything was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) state: Option<String>,
@@ -154,6 +160,7 @@ struct Mine {
     compartment: Option<String>,
     repo: Option<String>,
     month: String,
+    tags: Vec<String>,
     held: Option<Held>,
     choice: Option<Choice>,
 }
@@ -184,6 +191,18 @@ fn wanted(filter: &BringFilter) -> Result<Wanted, ErrorData> {
 }
 
 impl Mine {
+    /// Whether the memory carries `tag`: any memory when none is asked, one
+    /// with no tags for `none`, as the other ways of narrowing read it.
+    fn carries(&self, tag: Option<&str>) -> bool {
+        match tag.map(str::trim) {
+            None | Some("") => true,
+            Some("none") => self.tags.is_empty(),
+            Some(raw) => {
+                antumbra_core::tags::normalize(raw).is_some_and(|t| self.tags.contains(&t))
+            }
+        }
+    }
+
     /// Whether the filter's state and its holding-back admit this memory:
     /// what the facets are counted over.
     fn in_state(&self, state: &Wanted, include_held: bool) -> bool {
@@ -207,6 +226,7 @@ impl Mine {
             && is(&filter.repo, self.repo.as_deref())
             && is(&filter.host, self.memory.author_host.as_deref())
             && is(&filter.month, Some(self.month.as_str()))
+            && self.carries(filter.tag.as_deref())
             && (!filter.used || self.memory.reinforcement > 0)
             && filter
                 .contains
@@ -255,6 +275,7 @@ impl McpServer {
                 Some(Mine {
                     repo: GitProvenance::from_evidence(&memory.evidence).map(|p| p.repo),
                     month: memory.created_at.format("%Y-%m").to_string(),
+                    tags: antumbra_core::tags::names(&memory),
                     held: elevation::held(&memory.content, compartment.as_deref()),
                     choice: decided.get(memory.id.as_str()).map(|(choice, _)| *choice),
                     compartment,
@@ -332,7 +353,7 @@ fn commonest(counts: HashMap<String, usize>) -> Vec<(String, usize)> {
 impl McpServer {
     /// Your own memories, narrowed, for choosing which to bring to a workspace.
     #[tool(
-        description = "List your own memories for choosing which to bring to a workspace you joined: narrowed by `filter` (network, compartment, repo, host, month, contains, used, state, include_held, suggested), newest first, a page at a time, with how many match, the values each way of narrowing has, and how many are in each state. The hooks' own memories and text that looks like a secret are held back unless `include_held`. With `suggested`, only undecided memories that lie nearer what you shared before than what you did not, nearest first. Read-only; nothing is sent anywhere."
+        description = "List your own memories for choosing which to bring to a workspace you joined: narrowed by `filter` (network, compartment, repo, host, month, tag, contains, used, state, include_held, suggested), newest first, a page at a time, with how many match, the values each way of narrowing has, and how many are in each state. The hooks' own memories and text that looks like a secret are held back unless `include_held`. With `suggested`, only undecided memories that lie nearer what you shared before than what you did not, nearest first. Read-only; nothing is sent anywhere."
     )]
     pub(super) async fn bring_candidates(
         &self,
@@ -387,6 +408,10 @@ impl McpServer {
             count("repo", m.repo.as_deref());
             count("host", m.memory.author_host.as_deref());
             count("month", Some(m.month.as_str()));
+            // A memory counts once under each tag it carries.
+            for tag in &m.tags {
+                count("tag", Some(tag));
+            }
         }
         let matching: Vec<&&Mine> = in_state.iter().filter(|m| m.matches(&filter)).collect();
         let (limit, offset) = (
@@ -410,6 +435,7 @@ impl McpServer {
                     host: m.memory.author_host.clone(),
                     created_at: m.memory.created_at.to_rfc3339(),
                     reinforcement: m.memory.reinforcement,
+                    tags: m.tags.clone(),
                     state: m.choice.map(|c| c.as_str().to_string()),
                     held: m.held.map(|h| h.as_str().to_string()),
                     leaning: leaning(m),

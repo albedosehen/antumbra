@@ -22,6 +22,7 @@ fn hub(store: &Store) -> McpServer {
 
 async fn store(s: &McpServer, content: &str) -> anyhow::Result<String> {
     Ok(s.store_memory(Parameters(StoreParams {
+        tags: None,
         content: content.into(),
         network: "world".into(),
         confidence: None,
@@ -41,6 +42,7 @@ async fn listed(
     limit: Option<u32>,
 ) -> anyhow::Result<Vec<MemoryView>> {
     Ok(s.list_memories(Parameters(ListParams {
+        tags: None,
         host: host.map(str::to_string),
         network: None,
         limit,
@@ -152,6 +154,7 @@ async fn recall_can_be_one_machines() -> anyhow::Result<()> {
 
     let recalled = |host: Option<&str>| {
         hub.recall_memories(Parameters(RecallParams {
+            tags: None,
             query: "deno runtime".into(),
             top_k: Some(5),
             network: None,

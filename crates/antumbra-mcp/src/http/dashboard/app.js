@@ -31,6 +31,8 @@ const state = {
   token: null,
   memories: null,
   memory: { view: null, rows: [], shown: 0, more: false, ticket: 0 },
+  // The tags the memory list is narrowed to (tags.js).
+  tags: [],
   radius: 0,
   // Expert names by id, from the population, for naming a route.
   experts: new Map(),
@@ -247,6 +249,8 @@ function signOut(message) {
   state.token = null;
   state.memories = null;
   state.memory = { view: null, rows: [], shown: 0, more: false, ticket: state.memory.ticket + 1 };
+  state.tags = [];
+  forgetTags();
   forgetToken();
   clearSections();
   showGate(message);
@@ -255,7 +259,7 @@ function signOut(message) {
 /** Empty every section, so nothing one token loaded is left in the page for
  *  the next sign-in to show. */
 function clearSections() {
-  for (const id of ["stats", "population-rows", "compartments", "documents", "behaviors", "memories", "dependencies", "services", "routed"]) {
+  for (const id of ["stats", "population-rows", "compartments", "documents", "behaviors", "memories", "tag-groups", "dependencies", "services", "routed"]) {
     byId(id).replaceChildren();
   }
   for (const id of ["who", "expires", "updated", "population-summary", "documents-summary", "behaviors-summary", "dependencies-summary", "memory-summary", "memory-note"]) {
@@ -325,6 +329,9 @@ async function refresh() {
       }),
     ];
     if (state.memory.view) loads.push(section(byId("memories"), () => runMemory(state.memory.view)));
+    // The tag counts read every memory, so only once the Memory page has
+    // been opened (tags.js).
+    if (tagsWanted()) loads.push(section(byId("tag-groups"), loadTags));
     // The user's own pages and the Overview's lists (shell.js).
     loads.push(...shellLoads());
     const results = await Promise.allSettled(loads);
@@ -1044,7 +1051,23 @@ async function radiusAction() {
 
 function memoryForm() {
   const form = byId("recall");
-  return { query: form.elements.query.value.trim(), network: form.elements.network.value };
+  return { query: form.elements.query.value.trim(), network: form.elements.network.value, tags: state.tags.slice() };
+}
+
+/** What a view narrows by, as the memory tools take it. */
+function memoryFilter(view) {
+  const filter = {};
+  if (view.network) filter.network = view.network;
+  if (view.tags && view.tags.length) filter.tags = view.tags;
+  return filter;
+}
+
+/** Where a view looks, said after a count: " in bank, tagged hooks". */
+function memoryWhere(view) {
+  const parts = [];
+  if (view.network) parts.push(` in ${view.network}`);
+  if (view.tags && view.tags.length) parts.push(` tagged ${view.tags.join(" and ")}`);
+  return parts.join(",");
 }
 
 async function runMemory(view) {
@@ -1054,8 +1077,8 @@ async function runMemory(view) {
   const note = byId("memory-note");
   const list = byId("memories");
   summary.textContent = "Loading";
-  const filter = view.network ? { network: view.network } : {};
-  const where = view.network ? ` in ${view.network}` : "";
+  const filter = memoryFilter(view);
+  const where = memoryWhere(view);
   const request =
     view.mode === "recall"
       ? call("recall_memories", { ...filter, query: view.query, top_k: RECALL_TOP_K })
@@ -1092,7 +1115,7 @@ async function showMore() {
   const more = byId("more");
   if (memory.shown >= memory.rows.length && memory.more) {
     const ticket = memory.ticket;
-    const filter = memory.view.network ? { network: memory.view.network } : {};
+    const filter = memoryFilter(memory.view);
     more.disabled = true;
     try {
       const out = await call("list_memories", { ...filter, limit: PAGE_SIZE, offset: memory.rows.length });
@@ -1128,8 +1151,9 @@ async function showMore() {
 /** How much of a list is showing: of how many, when the count is known. */
 function listSummary() {
   const { view, shown, more } = state.memory;
-  const total = !view.network && state.memories !== null ? state.memories : null;
-  const where = view.network ? ` in ${view.network}` : "";
+  const narrowed = Boolean(view.network || (view.tags && view.tags.length));
+  const total = !narrowed && state.memories !== null ? state.memories : null;
+  const where = memoryWhere(view);
   const count =
     total !== null
       ? `${numbers.format(shown)} of ${numbers.format(total)}`
@@ -1148,13 +1172,17 @@ function offerToggles() {
 function memoryItem(m) {
   const toggle = h("button", { type: "button", class: "link toggle", "aria-expanded": "false", hidden: true }, "Show all");
   const [relate, relations] = relationsOf(m);
+  // Its tags, which narrow the list, and what gives or takes them (tags.js).
+  const [tags, retag, editor] = memoryTags(m);
   const item = h(
     "li",
     { class: "memory" },
     rich(m.content),
+    tags,
     memoryMeta(m),
     // Reinforce, penalize, forget (manage.js).
-    h("div", { class: "actions-row" }, toggle, relate, ...memoryActions(m)),
+    h("div", { class: "actions-row" }, toggle, relate, retag, ...memoryActions(m)),
+    editor,
     relations,
   );
   toggle.addEventListener("click", () => {
@@ -1257,6 +1285,7 @@ function start() {
   startShell();
   startManage();
   startBring();
+  startTags();
   byId("gate-form").addEventListener("submit", (event) => {
     event.preventDefault();
     const token = byId("token").value.trim().replace(/^Bearer\s+/i, "");
@@ -1266,15 +1295,16 @@ function start() {
   byId("refresh").addEventListener("click", () => refresh());
   byId("recall").addEventListener("submit", (event) => {
     event.preventDefault();
-    const { query, network } = memoryForm();
+    const { query, network, tags } = memoryForm();
     if (!query) {
       byId("query").focus();
       return;
     }
-    memoryAction({ mode: "recall", query, network });
+    memoryAction({ mode: "recall", query, network, tags });
   });
   byId("browse").addEventListener("click", () => {
-    memoryAction({ mode: "list", network: memoryForm().network });
+    const { network, tags } = memoryForm();
+    memoryAction({ mode: "list", network, tags });
   });
   // A different network re-runs what is showing, under the new filter.
   byId("recall").addEventListener("change", (event) => {

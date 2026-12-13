@@ -8,6 +8,7 @@ async fn seeded() -> anyhow::Result<McpServer> {
         "how the billing reconciliation job retries",
     ] {
         s.store_memory(Parameters(StoreParams {
+            tags: None,
             provenance: None,
             content: content.into(),
             network: "world".into(),
@@ -23,6 +24,7 @@ async fn seeded() -> anyhow::Result<McpServer> {
 
 async fn recall(s: &McpServer, query: &str, floor: Option<f32>) -> anyhow::Result<MemoriesOut> {
     Ok(s.recall_memories(Parameters(RecallParams {
+        tags: None,
         host: None,
         repo: None,
         branch: None,
@@ -167,6 +169,7 @@ async fn the_floor_judges_the_whole_memory_not_the_prefix_it_returns() -> anyhow
         "how the billing reconciliation job retries".to_string(),
     ] {
         s.store_memory(Parameters(StoreParams {
+            tags: None,
             provenance: None,
             content,
             network: "world".into(),

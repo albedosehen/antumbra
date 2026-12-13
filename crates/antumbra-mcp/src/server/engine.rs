@@ -303,6 +303,7 @@ impl McpServer {
             + Self::answer_router()
             + Self::depgraph_router()
             + Self::relic_router()
+            + Self::tags_router()
     }
 
     pub fn all_tool_names() -> Vec<String> {
@@ -604,6 +605,8 @@ impl McpServer {
             "penalize_memory" => dispatch!(IdParams, penalize_memory),
             "forget_memory" => dispatch!(IdParams, forget_memory),
             "list_memories" => dispatch!(ListParams, list_memories),
+            "memory_tags" => dispatch!(tags::MemoryTagsParams, memory_tags),
+            "tag_memory" => dispatch!(tags::TagMemoryParams, tag_memory),
             "relate_memories" => dispatch!(RelateParams, relate_memories),
             "get_neighbors" => dispatch!(NeighborsParams, get_neighbors),
             "route" => dispatch!(RouteParams, route),

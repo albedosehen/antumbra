@@ -286,6 +286,7 @@ pub(crate) mod pull;
 mod relics;
 mod rerank_cache;
 mod steward;
+mod tags;
 pub(crate) use self::device::machine_name;
 use self::params::*;
 pub(crate) use self::relics::read_relic;
@@ -329,6 +330,9 @@ impl McpServer {
         if p.volatile.unwrap_or(false) {
             m = m.volatile(true);
         }
+        // What the writer said it is about, less what it is tagged anyway.
+        let given = antumbra_core::tags::for_new(&m, p.tags.as_deref().unwrap_or_default());
+        m = m.with_tags(given);
         memory::upsert(&self.store, &m).await.map_err(err)?;
         // The compartment write-ACL silently drops a write into a compartment the
         // caller may not write to (an UPSERT under a record session succeeds but
@@ -359,6 +363,7 @@ impl McpServer {
             id,
             auto_proposed,
             linked,
+            tags: antumbra_core::tags::names(&m),
         }))
     }
 
@@ -447,7 +452,9 @@ impl McpServer {
         // drawn wide for the same reason scoping draws it wide: what the filter
         // drops would otherwise leave fewer than k.
         let host = listing::host_filter(p.host.as_deref());
-        let wide = scoped || host.is_some();
+        // Tags filter the pool the same way, and for the same reason.
+        let wanted = antumbra_core::tags::wanted(p.tags.as_deref().unwrap_or_default());
+        let wide = scoped || host.is_some() || !wanted.is_empty();
         // A prompt that asks for more than one thing is retrieved for each part
         // as well as for the whole, since its blended embedding can land near
         // none of the memories each part is about. The reranker and the floor
@@ -491,6 +498,13 @@ impl McpServer {
                 .filter(|m| listing::written_from(m, h))
                 .collect(),
             None => hits,
+        };
+        let hits: Vec<Memory> = if wanted.is_empty() {
+            hits
+        } else {
+            hits.into_iter()
+                .filter(|m| listing::tagged(m, &wanted))
+                .collect()
         };
         // Truncate to k only once scope has had its say: when scoping is on, the
         // wide pool is carried through the rerank so `demote_out_of_scope` can

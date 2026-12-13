@@ -18,6 +18,9 @@ sha2 = "0.11"
 # match. fancy-regex rather than regex, for the lookarounds the trainer's
 # Python checks accept.
 fancy-regex = "0.17"
+# Every tag cue found in one pass over a memory (`tags`): already in the
+# tree under fancy-regex.
+aho-corasick = "1"
 
 [features]
 # Exposes in-memory fakes of the ports so downstream crates can drive the

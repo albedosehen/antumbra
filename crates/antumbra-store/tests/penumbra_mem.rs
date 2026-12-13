@@ -222,3 +222,78 @@ async fn reinforce_and_consolidate_persist() -> Result<()> {
     );
     Ok(())
 }
+
+/// A memory's own tags are written with it, read back by every read that
+/// shows memories, replaced and cleared by `set_tags`, and only within the
+/// tenant that owns it.
+#[tokio::test]
+async fn tags_persist_are_replaced_and_cleared() -> Result<()> {
+    let store = testing::mem_store_of(4).await?;
+    let ws = TenantId::new("ws:alpha");
+    let id = MemoryId::new("memory:tagged");
+    let tagged = trace(
+        "memory:tagged",
+        "ws:alpha",
+        MemoryNetwork::World,
+        "the hooks read the token file",
+        vec![1.0, 0.0, 0.0, 0.0],
+    )
+    .with_tags(vec!["hooks".into(), "-setup".into()]);
+    memory::upsert(&store, &tagged).await?;
+    let untagged = trace(
+        "memory:plain",
+        "ws:alpha",
+        MemoryNetwork::World,
+        "plain",
+        vec![0.0, 1.0, 0.0, 0.0],
+    );
+    memory::upsert(&store, &untagged).await?;
+
+    let Some(read) = memory::get(&store, &ws, &id).await? else {
+        anyhow::bail!("the tagged memory does not read back");
+    };
+    assert_eq!(read.tags, vec!["hooks".to_string(), "-setup".to_string()]);
+    let lite = memory::list_lite(&store, &ws).await?;
+    let Some(lite_tagged) = lite.iter().find(|m| m.id == id) else {
+        anyhow::bail!("list_lite lost the tagged memory");
+    };
+    assert_eq!(lite_tagged.tags, read.tags, "the lite read keeps the tags");
+    let page = memory::recent(&store, &ws, None, None, 10, 0).await?;
+    assert!(page.iter().any(|m| m.id == id && m.tags == read.tags));
+    assert!(page
+        .iter()
+        .any(|m| m.id.as_str() == "memory:plain" && m.tags.is_empty()));
+
+    let later = Utc::now();
+    let Some(edited) = memory::set_tags(&store, &ws, &id, vec!["dashboard".into()], later).await?
+    else {
+        anyhow::bail!("set_tags found no memory");
+    };
+    assert_eq!(edited.tags, vec!["dashboard".to_string()]);
+    assert!(
+        edited.updated_at >= read.updated_at,
+        "an edit is the newest version"
+    );
+    assert_eq!(
+        edited.content, "the hooks read the token file",
+        "the rest of the row stands"
+    );
+
+    let Some(cleared) = memory::set_tags(&store, &ws, &id, Vec::new(), Utc::now()).await? else {
+        anyhow::bail!("set_tags found no memory to clear");
+    };
+    assert!(cleared.tags.is_empty());
+
+    let other = TenantId::new("ws:other");
+    assert!(
+        memory::set_tags(&store, &other, &id, vec!["x".into()], Utc::now())
+            .await?
+            .is_none(),
+        "another tenant cannot tag it"
+    );
+    let Some(after) = memory::get(&store, &ws, &id).await? else {
+        anyhow::bail!("the memory is gone");
+    };
+    assert!(after.tags.is_empty(), "and nothing it tried landed");
+    Ok(())
+}

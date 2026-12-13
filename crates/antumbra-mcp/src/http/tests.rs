@@ -1403,6 +1403,55 @@ async fn a_members_only_server_serves_no_one_it_did_not_let_in() -> anyhow::Resu
     Ok(())
 }
 
+/// Choosing what to share narrows by tag like any other way: the tags each
+/// memory carries are counted, and a filter on one leaves the memories that
+/// carry it, each with its tags.
+#[tokio::test]
+async fn what_to_share_narrows_by_tag() -> anyhow::Result<()> {
+    let st = state().await?;
+    let dana = token("ws:own", "user:dana")?;
+    let ask = |tool: &str, arguments: serde_json::Value| {
+        let (st, tok) = (st.clone(), dana.clone());
+        let body = serde_json::json!({ "tool": tool, "arguments": arguments }).to_string();
+        async move {
+            let res = router(st).oneshot(call_request(Some(&tok), &body)?).await?;
+            let status = res.status();
+            let text = body_text(res).await?;
+            anyhow::ensure!(status == StatusCode::OK, "{status}: {text}");
+            anyhow::Ok(serde_json::from_str::<serde_json::Value>(&text)?)
+        }
+    };
+    ask(
+        "store_memory",
+        serde_json::json!({ "content": "the hook reads the token file", "tags": ["hooks"] }),
+    )
+    .await?;
+    ask(
+        "store_memory",
+        serde_json::json!({ "content": "the NAS answers on port 5000" }),
+    )
+    .await?;
+    let all = ask("bring_candidates", serde_json::json!({})).await?;
+    let tag_facet = all["facets"]["tag"].as_array().cloned().unwrap_or_default();
+    anyhow::ensure!(
+        tag_facet.contains(&serde_json::json!(["hooks", 1])),
+        "the tag facet counts it: {all}"
+    );
+    let narrowed = ask(
+        "bring_candidates",
+        serde_json::json!({ "filter": { "tag": "Hooks" } }),
+    )
+    .await?;
+    anyhow::ensure!(narrowed["total"] == 1, "{narrowed}");
+    let tags = &narrowed["memories"][0]["tags"];
+    anyhow::ensure!(
+        tags.as_array()
+            .is_some_and(|t| t.contains(&serde_json::json!("hooks"))),
+        "each row carries its tags: {narrowed}"
+    );
+    Ok(())
+}
+
 /// What to share is suggested from what was shared before: nothing until a
 /// few were, then the undecided memories that lie with them and not the ones
 /// that lie with what was left out, nearest first; choosing everything
