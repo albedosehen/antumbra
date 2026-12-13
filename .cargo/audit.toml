@@ -111,4 +111,24 @@ ignore = [
   # this build's surrealkv opens nothing. Drop this when Antumbra moves to
   # SurrealDB 4.
   "RUSTSEC-2026-0452",
+
+  # curve25519-dalek 4.1.3 -- wrong results from scalar multiplication on the
+  # AVX-512 (IFMA) backend (-0620). Fixed in 5.1.0, a major version away.
+  #
+  # Not clearable by a bump: it arrives through jsonwebtoken 10.4 ->
+  # ed25519-dalek 2.2, which surrealdb-core depends on, 3.3 and 4.0.2 alike;
+  # ed25519-dalek reaches curve25519-dalek 5 only in its 3.x, which jsonwebtoken
+  # takes only from 12.
+  #
+  # Not compiled: curve25519-dalek 4.x builds its AVX-512 backend only under
+  # `cfg(nightly)` (`#[cfg(nightly)] pub mod ifma` in src/backend/vector, and
+  # the `Avx512` dispatch in src/backend/mod.rs), which its build script sets
+  # only on a nightly compiler. Every Antumbra build uses the pinned stable
+  # toolchain (rust-toolchain.toml, CI, and docker/Dockerfile,
+  # Dockerfile.control and Dockerfile.cuda, all on 1.96.0), so only the AVX2
+  # and serial backends exist in a binary. Nothing here signs or verifies
+  # EdDSA either: Antumbra's tokens are HS256 and RS256, and SurrealDB's record
+  # access configures no JWT algorithm. Drop this when surrealdb-core moves to
+  # jsonwebtoken 12, or if any build moves to a nightly compiler.
+  "RUSTSEC-2026-0620",
 ]
