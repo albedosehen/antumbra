@@ -181,7 +181,9 @@ enum Serving {
     /// A tool call signs it in as its record under `auth` and holds the lock
     /// until it returns ([`McpServer::bound`]); with one writer, serializing is
     /// fine, and embedded mem:// / surrealkv expose only one connection anyway.
-    Shared(Store),
+    /// Boxed: a `Store` carries the SurrealDB 4 client, many times the size of
+    /// the other variant.
+    Shared(Box<Store>),
     /// Remote (authenticated): a *dedicated, credential-less* connection per
     /// identity, signed in as its record and reused across that identity's
     /// concurrent requests (the surreal client multiplexes them), so requests run
@@ -366,7 +368,7 @@ pub async fn serve(
         ),
         _ => {
             let announced = store.announce_changes();
-            (Serving::Shared(store.clone()), Some(announced))
+            (Serving::Shared(Box::new(store.clone())), Some(announced))
         }
     };
     // Built once here in owner mode (before any per-request signin), so it sees
@@ -962,7 +964,7 @@ impl HttpState {
         user: &UserId,
     ) -> Result<(Store, Option<Arc<crate::session::SessionKeeper>>)> {
         let (url, conns) = match &self.serving {
-            Serving::Shared(conn) => return Ok((conn.clone(), None)),
+            Serving::Shared(conn) => return Ok((Store::clone(conn), None)),
             Serving::PerIdentity { url, conns } => (url, conns),
         };
         if let Some(keeper) = conns.lock().await.get(identity) {

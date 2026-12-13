@@ -87,7 +87,7 @@ async fn state_bounded(
             conns: Mutex::new(Bounded::new(MAX_SESSIONS)),
         }
     } else {
-        Serving::Shared(store.clone())
+        Serving::Shared(Box::new(store.clone()))
     };
     Arc::new(HttpState {
         serving,
