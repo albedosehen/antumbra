@@ -16,6 +16,7 @@ const BRING_FACETS = [
   ["compartment", "Any compartment", { none: "No compartment" }],
   ["host", "Any machine", { none: "Not said" }],
   ["month", "Any month", {}],
+  ["tag", "Any tag", { none: "No tag" }],
 ];
 /** What each state offers to do with everything that matches. */
 const BRING_BULK = {

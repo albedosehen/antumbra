@@ -48,6 +48,8 @@ const SIDE: &str = include_str!("dashboard/side.js");
 const MANAGE: &str = include_str!("dashboard/manage.js");
 /// The Share page: choosing which of your own memories go to a workspace.
 const BRING: &str = include_str!("dashboard/bring.js");
+/// Tags on the Memory page: browsing by them, and giving or taking them.
+const TAGS: &str = include_str!("dashboard/tags.js");
 const STYLE: &str = include_str!("dashboard/app.css");
 /// The relics gallery and viewer (`/relics`, `/relic/<slug>`): one script and
 /// one style for both pages, self-contained because the dashboard's script
@@ -82,6 +84,10 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route(
             "/dashboard/bring.js",
             get(|| async { asset("text/javascript; charset=utf-8", BRING) }),
+        )
+        .route(
+            "/dashboard/tags.js",
+            get(|| async { asset("text/javascript; charset=utf-8", TAGS) }),
         )
         .route(
             "/dashboard/side.js",
@@ -161,6 +167,7 @@ mod tests {
             ("/dashboard/side.js", "text/javascript"),
             ("/dashboard/manage.js", "text/javascript"),
             ("/dashboard/bring.js", "text/javascript"),
+            ("/dashboard/tags.js", "text/javascript"),
             ("/dashboard/app.css", "text/css"),
             ("/dashboard/relics.js", "text/javascript"),
             ("/dashboard/relics.css", "text/css"),
@@ -199,7 +206,9 @@ mod tests {
         assert!(PAGE.contains(r#"src="dashboard/app.js""#));
         assert!(PAGE.contains(r#"src="dashboard/behaviors.js""#));
         assert!(PAGE.contains(r#"src="dashboard/shell.js""#));
+        assert!(PAGE.contains(r#"src="dashboard/tags.js""#));
         assert!(SHELL.contains("function startShell"));
+        assert!(TAGS.contains("function startTags") && SCRIPT.contains("startTags();"));
         // The theme is on the page before its style is read or anything is
         // drawn: its script comes first and is not deferred.
         let theme = PAGE
@@ -234,6 +243,7 @@ mod tests {
             ("side.js", SIDE),
             ("manage.js", MANAGE),
             ("bring.js", BRING),
+            ("tags.js", TAGS),
         ] {
             for sink in [
                 "innerHTML",
