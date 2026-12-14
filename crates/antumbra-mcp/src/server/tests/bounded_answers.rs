@@ -12,6 +12,7 @@ async fn recall_long(
         // comfortably past the cut.
         let content = format!("memory {i} about scheduling. {}", "prose ".repeat(400));
         s.store_memory(Parameters(StoreParams {
+            tags: None,
             provenance: None,
             content,
             network: "world".into(),
@@ -23,6 +24,7 @@ async fn recall_long(
         .await?;
     }
     Ok(s.recall_memories(Parameters(RecallParams {
+        tags: None,
         host: None,
         repo: None,
         branch: None,
@@ -68,6 +70,7 @@ async fn the_marker_is_present_exactly_when_the_content_was_cut() -> anyhow::Res
     let s = server().await?;
     let short = "a short note about scheduling";
     s.store_memory(Parameters(StoreParams {
+        tags: None,
         provenance: None,
         content: short.into(),
         network: "world".into(),

@@ -156,6 +156,12 @@ pub struct Memory {
     pub author_host: Option<String>,
     /// Committed vs a planned/announced intent (cross-agent awareness).
     pub status: MemoryStatus,
+    /// The tags its writer or a person gave it, and the derived tags a person
+    /// took away (stored negated, `-release`). Most of a memory's tags are not
+    /// here: where it applies and what kind of note it is are read off it
+    /// each time it is shown ([`crate::tags`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     /// When set, this trace is a **tombstone**: forgotten, but retained so the
@@ -191,6 +197,7 @@ impl Memory {
             author: None,
             author_host: None,
             status: MemoryStatus::Committed,
+            tags: Vec::new(),
             created_at: now,
             updated_at: now,
             deleted_at: None,
@@ -228,6 +235,13 @@ impl Memory {
 
     pub fn volatile(mut self, volatile: bool) -> Self {
         self.volatile = volatile;
+        self
+    }
+
+    /// Store these tags on the memory, as given ([`crate::tags::for_new`]
+    /// makes a writer's into what is kept).
+    pub fn with_tags(mut self, tags: Vec<String>) -> Self {
+        self.tags = tags;
         self
     }
 

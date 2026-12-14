@@ -24,12 +24,12 @@ Install the CLI from a release. The command names a tag rather than `latest`, so
 
 ```bash
 # macOS / Linux
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/albedosehen/antumbra/releases/download/v0.5.3/antumbra-cli-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/albedosehen/antumbra/releases/download/v0.6.0/antumbra-cli-installer.sh | sh
 ```
 
 ```powershell
 # Windows (PowerShell)
-irm https://github.com/albedosehen/antumbra/releases/download/v0.5.3/antumbra-cli-installer.ps1 | iex
+irm https://github.com/albedosehen/antumbra/releases/download/v0.6.0/antumbra-cli-installer.ps1 | iex
 ```
 
 Then, with Docker and ollama running:
@@ -105,7 +105,7 @@ The same engine runs two ways. **Offline**: an embedded store on your disk and M
 
 | Surface | Where | For |
 | --- | --- | --- |
-| MCP | `/mcp`, or stdio | agents. 42 tools; `--tools agent` gives a coding session the 21 it needs and keeps operator actions out of its reach |
+| MCP | `/mcp`, or stdio | agents. 44 tools; `--tools agent` gives a coding session the 21 it needs and keeps operator actions out of its reach |
 | Tool calls over REST | `POST /mcp/call` | the hooks, the CLI and scripts |
 | Dashboard | `/dashboard` | you: memory, behaviors, experts, dependencies, knowledge, devices, and the workspace's policy |
 | Relics | `/relics` | the pages an agent published, with a gallery, a sandboxed viewer and downloads |

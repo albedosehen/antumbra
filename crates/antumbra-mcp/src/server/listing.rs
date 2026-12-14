@@ -10,7 +10,7 @@ impl McpServer {
     /// List this tenant's memories (optionally one network, or one machine's),
     /// whole or a page at a time.
     #[tool(
-        description = "List your workspace's memories, optionally filtered to one network (world/bank/opinion) or to those written from one machine (`host`). With `limit`, a page: the most recently updated first, `offset` skipping those already seen, and `more` saying whether another page follows. Without it, every memory in no set order."
+        description = "List your workspace's memories, optionally filtered to one network (world/bank/opinion), to those written from one machine (`host`), or to those carrying every one of `tags` (as memory_tags lists them). With `limit`, a page: the most recently updated first, `offset` skipping those already seen, and `more` saying whether another page follows. Without it, every memory in no set order."
     )]
     pub(super) async fn list_memories(
         &self,
@@ -18,6 +18,12 @@ impl McpServer {
     ) -> Result<Json<MemoriesOut>, ErrorData> {
         let network = p.network.as_deref().map(parse_network);
         let host = host_filter(p.host.as_deref());
+        let wanted = antumbra_core::tags::wanted(p.tags.as_deref().unwrap_or_default());
+        if !wanted.is_empty() {
+            return self
+                .list_tagged(network, host, &wanted, p.limit, p.offset)
+                .await;
+        }
         let (mems, more) = match p.limit {
             Some(limit) => {
                 let limit = limit.clamp(1, MAX_PAGE);
@@ -57,6 +63,52 @@ impl McpServer {
             more,
         }))
     }
+}
+
+impl McpServer {
+    /// [`Self::list_memories`] narrowed by tags. Most of a memory's tags are
+    /// read off it rather than stored, so the engine cannot filter on them:
+    /// every row is read, without its vector, and the page is cut here.
+    async fn list_tagged(
+        &self,
+        network: Option<MemoryNetwork>,
+        host: Option<String>,
+        wanted: &[String],
+        limit: Option<u32>,
+        offset: Option<u32>,
+    ) -> Result<Json<MemoriesOut>, ErrorData> {
+        let mut rows: Vec<Memory> = memory::list_lite(&self.store, &self.tenant)
+            .await
+            .map_err(err)?
+            .into_iter()
+            .filter(|m| network.is_none_or(|n| m.network == n))
+            .filter(|m| host.as_deref().is_none_or(|h| written_from(m, h)))
+            .filter(|m| tagged(m, wanted))
+            .collect();
+        rows.sort_by_key(|m| std::cmp::Reverse(m.updated_at));
+        let (rows, more) = match limit {
+            Some(limit) => {
+                let (limit, offset) = (
+                    limit.clamp(1, MAX_PAGE) as usize,
+                    offset.unwrap_or(0) as usize,
+                );
+                let more = rows.len() > offset.saturating_add(limit);
+                (rows.into_iter().skip(offset).take(limit).collect(), more)
+            }
+            None => (rows, false),
+        };
+        Ok(Json(MemoriesOut {
+            memories: rows.iter().map(MemoryView::from).collect(),
+            nothing_cleared_the_floor: false,
+            more,
+        }))
+    }
+}
+
+/// Whether `m` carries every tag in `wanted` (as [`antumbra_core::tags::given`]
+/// cleans a caller's tags).
+pub(super) fn tagged(m: &Memory, wanted: &[String]) -> bool {
+    antumbra_core::tags::has_all(&antumbra_core::tags::of(m), wanted)
 }
 
 /// The most a page may hold, whatever `limit` asks for.

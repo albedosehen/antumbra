@@ -37,6 +37,7 @@ use crate::behavior::State;
 use crate::depgraph::Edge;
 use crate::handoff;
 use crate::provenance::GitProvenance;
+use crate::text::{has_phrase, is_word};
 use crate::{Memory, MemoryNetwork};
 
 /// How much of a memory is shown: enough to judge whether it states a rule.
@@ -136,31 +137,6 @@ pub struct Candidate {
     /// Why it was picked, up to [`MAX_REASONS`]: [`OPINION`], `tag:<word>`,
     /// `says:<phrase>`, `opens:<word>`.
     pub reasons: Vec<String>,
-}
-
-fn is_word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
-/// Whether `text` has `phrase` as a whole word or phrase, not inside another
-/// word: `rule` is not found in `ruler`. `text` is already lowercased, and
-/// `phrase` is ASCII, so each end of a find is a character boundary.
-fn has_phrase(text: &str, phrase: &str) -> bool {
-    let mut from = 0;
-    while let Some(i) = text[from..].find(phrase) {
-        let start = from + i;
-        let end = start + phrase.len();
-        let before = text[..start]
-            .chars()
-            .next_back()
-            .is_none_or(|c| !is_word(c));
-        let after = text[end..].chars().next().is_none_or(|c| !is_word(c));
-        if before && after {
-            return true;
-        }
-        from = end;
-    }
-    false
 }
 
 /// The [`PHRASES`] in `content`, in their order.

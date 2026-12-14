@@ -30,7 +30,7 @@ const API: &str = "https://api.github.com";
 async fn state(github: Option<GithubConfig>) -> anyhow::Result<Arc<HttpState>> {
     let store = mem_store().await?;
     Ok(Arc::new(HttpState {
-        serving: Serving::Shared(store.clone()),
+        serving: Serving::Shared(Box::new(store.clone())),
         store,
         host: "test".into(),
         verifier: crate::auth::JwtVerifier::hs256(b"test-secret"),

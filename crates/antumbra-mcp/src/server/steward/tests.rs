@@ -43,6 +43,7 @@ async fn server() -> anyhow::Result<McpServer> {
 
 async fn store(s: &McpServer, content: &str) -> anyhow::Result<StoredOut> {
     Ok(s.store_memory(Parameters(StoreParams {
+        tags: None,
         provenance: None,
         content: content.into(),
         network: "world".into(),
@@ -57,6 +58,7 @@ async fn store(s: &McpServer, content: &str) -> anyhow::Result<StoredOut> {
 
 async fn recall(s: &McpServer, query: &str, session: Option<&str>) -> anyhow::Result<Vec<String>> {
     Ok(s.recall_memories(Parameters(RecallParams {
+        tags: None,
         query: query.into(),
         top_k: Some(5),
         network: None,

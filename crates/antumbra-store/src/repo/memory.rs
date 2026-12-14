@@ -66,12 +66,30 @@ pub(crate) struct MemoryRow {
     author_host: Option<String>,
     #[serde(default)]
     status: MemoryStatus,
+    // Absent on a memory with none (every memory written before tags were):
+    // a row is replaced whole on write, so leaving it out clears it. A read
+    // that names its fields gets `null` for one a row lacks, not an absence.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "null_is_none"
+    )]
+    tags: Vec<String>,
     created_at: String,
     updated_at: String,
     // Tombstone marker. Absent (NONE) for a live trace so read paths can test it
     // cheaply; an RFC3339 timestamp once forgotten.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) deleted_at: Option<String>,
+}
+
+/// A list a row may lack: `null`, which a projection returns for a field the
+/// row was written without, reads as empty.
+fn null_is_none<'de, D>(d: D) -> std::result::Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<Vec<String>>::deserialize(d)?.unwrap_or_default())
 }
 
 impl MemoryRow {
@@ -94,6 +112,7 @@ impl MemoryRow {
             author: m.author.as_ref().map(|u| u.as_str().to_string()),
             author_host: m.author_host.clone(),
             status: m.status,
+            tags: m.tags.clone(),
             created_at: m.created_at.to_rfc3339(),
             updated_at: m.updated_at.to_rfc3339(),
             deleted_at: m.deleted_at.map(|t| t.to_rfc3339()),
@@ -116,6 +135,7 @@ impl MemoryRow {
             author: self.author.map(UserId::new),
             author_host: self.author_host,
             status: self.status,
+            tags: self.tags,
             created_at: parse_dt(&self.created_at)?,
             updated_at: parse_dt(&self.updated_at)?,
             deleted_at: self.deleted_at.as_deref().map(parse_dt).transpose()?,
@@ -312,6 +332,7 @@ pub(crate) fn without_embedding() -> Vec<String> {
         "author",
         "author_host",
         "status",
+        "tags",
         "created_at",
         "updated_at",
         "deleted_at",
@@ -1063,6 +1084,66 @@ pub async fn mark_consolidated(
         }
         None => Ok(None),
     }
+}
+
+/// What became of a [`set_tags`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum TagWrite {
+    /// The tags were written; the memory as it now is.
+    Written(Memory),
+    /// The memory's tags were no longer what the edit was made from: another
+    /// edit landed first. The memory as it now is, to make the edit again on.
+    Moved(Memory),
+    /// The memory is there with the tags the edit was made from, and the
+    /// write rule left it as it was: not one this session may write.
+    Refused,
+    /// No such memory for this tenant, or it was forgotten.
+    Absent,
+}
+
+/// Replace the tags a memory stores of its own ([`Memory::tags`]: what its
+/// writer or a person gave it, and the derived tags a person took away), but
+/// only while they are still `expected`, the ones the edit was made from:
+/// one statement, so two edits at once cannot each write over the other
+/// unseen. Tenant-checked, and a forgotten memory matches nothing. Stamps
+/// `updated_at`, so the change is the row's newest version and replicates
+/// under last-write-wins like any other edit.
+pub async fn set_tags(
+    store: &Store,
+    tenant: &TenantId,
+    id: &MemoryId,
+    expected: &[String],
+    tags: Vec<String>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<TagWrite> {
+    let target = RecordID::<()>::new(TABLE, id.as_str())
+        .map_err(map)?
+        .to_string();
+    let q = Query::new()
+        .update_set(target)
+        .map_err(map)?
+        .set("tags", serde_json::json!(tags))
+        .map_err(map)?
+        .set("updated_at", now.to_rfc3339())
+        .map_err(map)?
+        .where_(and_(
+            and_(eq("tenant_id", tenant.as_str()), is_none("deleted_at")),
+            // A memory written before tags were has none stored.
+            surql::types::operators::eq_expr("(tags ?? [])", value(serde_json::json!(expected))),
+        ))
+        .return_after();
+    let rows: Vec<MemoryRow> = query_records(store.client(), &q).await.map_err(map)?;
+    if let Some(row) = rows.into_iter().next() {
+        let written = row.into_domain()?;
+        announce(store, ChangeAction::Update, Some(&written));
+        return Ok(TagWrite::Written(written));
+    }
+    // Nothing matched: say why, from the memory as it is now.
+    Ok(match get(store, tenant, id).await? {
+        None => TagWrite::Absent,
+        Some(m) if m.tags.as_slice() != expected => TagWrite::Moved(m),
+        Some(_) => TagWrite::Refused,
+    })
 }
 
 /// Forget a trace as a **tombstone** (the deletion that propagates and routes):

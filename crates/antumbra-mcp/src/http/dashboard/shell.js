@@ -705,7 +705,9 @@ function startShell() {
     if (!query) return;
     byId("query").value = query;
     location.hash = "#/memory";
-    memoryAction({ mode: "recall", query, network: memoryForm().network });
+    // Under the tags the Memory page is narrowed to, as its own Recall is.
+    const { network, tags } = memoryForm();
+    memoryAction({ mode: "recall", query, network, tags });
     byId("jump-query").value = "";
   });
 }

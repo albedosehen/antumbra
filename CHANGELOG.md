@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.6.0 - 2026-12-13
+
+Antumbra moves to SurrealDB 4.0.2, the first SurrealDB 4 release that enforces a member's permissions on vector search, and with it clears five advisories it carried. Every memory is tagged with where it applies and what kind of note it is, and the dashboard browses memory by tag. Claude Code reaches the server through the MCP bridge, as every other agent does. 0.5.4 was not released; its work is here.
+
+### Before you upgrade
+
+- **An embedded store from an earlier Antumbra is converted only when you ask.** SurrealDB 4 opens a `surrealkv://` store a 3.x build wrote only by converting it to its 4.x format in place, one way, and SurrealDB 4.0 calls that conversion experimental. So Antumbra refuses such a store by default, leaves it as it was, and says why. Stop everything that uses it, copy its directory (by default `./data/antumbra.skv`), then start once with `ANTUMBRA_UPGRADE_STORE_FROM_3X=true`; later starts need nothing (#613).
+- **A server reached over `ws://` needs nothing.** The 4.x SDK speaks to the compose stack's SurrealDB 3.2.4 server. Moving that server to SurrealDB 4 is optional and one-way; `docker/README.md` says what it involves.
+- **Run `antumbra setup` again on each machine** to move Claude Code onto the bridge. Until then its connection works as it did, and `antumbra setup check` says it is registered the old way.
+
+### Memory
+
+- **Every memory is tagged** with where it applies (the repository its git anchor names, as `org:name`, or else the machine it was written on) and what kind of note it is (`convention`, `decision`, `bug`, `release`, `setup`, `measurement`, `progress`, or a record's own kind: `handoff`, `behavior`, `dependency`, `housekeeping`). These are read off each memory when it is shown, so every memory already stored has them, and none goes stale when the reading improves (#611).
+- **`store_memory` takes `tags`**, a few topics from the writer, and the agent instructions ask for them. `recall_memories` and `list_memories` narrow by `tags`, and everything they return carries its tags (#611).
+- **`memory_tags`** counts the tags a workspace's memories carry and narrows to what chosen tags share; **`tag_memory`** gives a memory tags or takes them away. A tag read off the memory that is taken away stays away. The server has 44 tools; an agent's profile is unchanged at 21 (#611).
+- **The dashboard's Memory page browses by tag**: repositories, machines, kinds and topics, each with how many memories carry it. Choosing one narrows the list, a recall and the counts; a memory's tags are edited there, and Share narrows by tag (#611).
+
+### Setup
+
+- **Claude Code reaches the server through `antumbra mcp bridge`**, as every other agent does, instead of by its address with a headers helper. Claude Code gives a helper 10 seconds and then connects without the token, which the server refuses. On Windows the helper's PowerShell start took 8.5 to 9 seconds while a session opened, and over 10 when two sessions opened at once, which left those sessions without the memory tools. The bridge starts in a fraction of a second, reads the token from its file for each request, and opens a new session itself when the server restarts. `antumbra setup check` says which way Claude Code is registered, and checks the helper only for a registration by address (#609).
+
+### Storage
+
+- **SurrealDB 4.0.2** (from 3.3), with oneiriq-surql 0.35 and, in the control server, oneiriq-kayak 0.2. SurrealDB 4.0.0 and 4.0.1 failed a vector search run by a record user on a table whose select permission holds a subquery, which every recall by a signed-in member is (surrealdb/surrealdb#7668); 4.0.2 is the first release that passes, and the store requires it. The permission rules themselves are unchanged (#613).
+
+### Encryption
+
+- **A new crate, `antumbra-crypto`**: the keyring for encryption at rest, with keys in scopes and generations sealed under a random master key, LUKS-style slots (recovery key, passphrase, key file, the platform credential store), and the sealed-file format. Nothing uses it yet (#608).
+
+### Dependencies
+
+- **Five advisories cleared by the move to SurrealDB 4:** RUSTSEC-2026-0452 (surrealkv 1.4), RUSTSEC-2026-0454 (reblessive is gone), RUSTSEC-2026-0194 and -0195 (quick-xml 0.41) and RUSTSEC-2026-0235 (rkyv 0.8.18). They are no longer carried in `.cargo/audit.toml`.
+- **`serde_json` 1.0.157**, for RUSTSEC-2026-0649, -0650 and -0659, and **`lettre` 0.11.26** in the control server, for RUSTSEC-2026-0665 to -0669. `serde` and `yoke-derive` move off yanked releases (#615).
+- **RUSTSEC-2026-0620 is carried** (curve25519-dalek 4.1.3, through jsonwebtoken 10.4, which SurrealDB 4.0.2 still takes). Its faulty AVX-512 backend is compiled only by a nightly compiler, and every Antumbra build is on stable 1.96.0 (#615).
+
+### Known limits
+
+- **SurrealDB's conversion of a 3.x store is experimental**, in its own words, and one-way: keep the copy you take before it.
+- **SurrealDB 4.1.0 (out 2026-12-08) is not taken.** The lockfiles hold every SurrealDB crate at the 4.0.2 that was tested, and the release's builds and images are made from them. The manifests ask for 4.0.2 or later, so a `cargo update` moves to 4.1, which has not been tested.
+- **About one memory in four gets no kind**, measured on a store of 9,372; a wrong kind is taken away in the dashboard, and stays away.
+- **Nothing is encrypted yet**: `antumbra-crypto` is the keyring and file format, which the store does not use so far.
+- 0.5.3's other limits stand: signing in by email on a hosted control plane has run in tests only, training needs an NVIDIA GPU, and there is no import to go with the export.
+
 ## 0.5.3 - 2026-11-23
 
 A server with no GPU can be set up beside the one that trains: `antumbra setup local --serve-from` starts it on the trainer's database and signing secret. A server run in a container lists its own machine under its name and its operating system.

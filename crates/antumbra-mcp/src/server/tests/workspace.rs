@@ -412,6 +412,7 @@ async fn compartment_tools_create_list_store_share() -> anyhow::Result<()> {
     // Store a memory explicitly into the new compartment.
     let m = s
         .store_memory(Parameters(StoreParams {
+            tags: None,
             provenance: None,
             content: "use deno install".into(),
             network: "opinion".into(),
@@ -538,6 +539,7 @@ async fn propose_compartments_clusters_inbox_then_applies() -> anyhow::Result<()
         "deno fmt typescript files",
     ] {
         s.store_memory(Parameters(StoreParams {
+            tags: None,
             provenance: None,
             content: content.into(),
             network: "world".into(),
@@ -637,6 +639,7 @@ async fn shared_connection_isolates_tenants_under_signin() -> anyhow::Result<()>
     store.signin(&ta, &ua).await?;
     server_a
         .store_memory(Parameters(StoreParams {
+            tags: None,
             provenance: None,
             content: "alpha-only secret".into(),
             network: "world".into(),
@@ -651,6 +654,7 @@ async fn shared_connection_isolates_tenants_under_signin() -> anyhow::Result<()>
     store.signin(&tb, &ub).await?;
     let b_view = server_b
         .list_memories(Parameters(ListParams {
+            tags: None,
             host: None,
             network: None,
             limit: None,
@@ -667,6 +671,7 @@ async fn shared_connection_isolates_tenants_under_signin() -> anyhow::Result<()>
     );
     let b_page = server_b
         .list_memories(Parameters(ListParams {
+            tags: None,
             host: None,
             network: None,
             limit: Some(50),
@@ -686,6 +691,7 @@ async fn shared_connection_isolates_tenants_under_signin() -> anyhow::Result<()>
     store.signin(&ta, &ua).await?;
     let a_view = server_a
         .list_memories(Parameters(ListParams {
+            tags: None,
             host: None,
             network: None,
             limit: None,
@@ -721,6 +727,7 @@ async fn auto_propose_trigger_fires_once_the_inbox_grows() -> anyhow::Result<()>
     .with_auto_propose(4);
 
     let put = |n: usize| StoreParams {
+        tags: None,
         provenance: None,
         content: format!("deno typescript task {n}"),
         network: "world".into(),
@@ -960,6 +967,7 @@ async fn answer_without_a_serving_engine_reports_not_configured() -> anyhow::Res
 async fn provenance_is_stored_and_scopes_recall() -> anyhow::Result<()> {
     let s = server().await?;
     let store = |content: &str, branch: &str, repo: &str| StoreParams {
+        tags: None,
         provenance: Some(ProvenanceParams {
             repo: repo.into(),
             commit: "b697da7".into(),
@@ -996,6 +1004,7 @@ async fn provenance_is_stored_and_scopes_recall() -> anyhow::Result<()> {
     // No context: every hit comes back with its parsed provenance and no scope.
     let plain = s
         .recall_memories(Parameters(RecallParams {
+            tags: None,
             host: None,
             repo: None,
             branch: None,
@@ -1023,6 +1032,7 @@ async fn provenance_is_stored_and_scopes_recall() -> anyhow::Result<()> {
     // and other-repo memories are demoted to the tail, in that relative order.
     let scoped = s
         .recall_memories(Parameters(RecallParams {
+            tags: None,
             host: None,
             repo: Some("GitHub.com/o/r.git".into()),
             branch: Some("main".into()),
@@ -1056,6 +1066,7 @@ async fn provenance_is_stored_and_scopes_recall() -> anyhow::Result<()> {
     // A malformed anchor is refused, not stored as junk evidence.
     let bad = s
         .store_memory(Parameters(StoreParams {
+            tags: None,
             provenance: Some(ProvenanceParams {
                 repo: "git@github.com:o/r".into(),
                 commit: "not-hex".into(),
@@ -1080,7 +1091,7 @@ async fn provenance_is_stored_and_scopes_recall() -> anyhow::Result<()> {
 #[tokio::test]
 async fn a_tool_profile_narrows_what_is_advertised_and_served() -> anyhow::Result<()> {
     let all = McpServer::all_tool_names();
-    assert_eq!(all.len(), 42, "{all:?}");
+    assert_eq!(all.len(), 44, "{all:?}");
     let Some(profile) = crate::profile::ToolProfile::parse("agent", &all)? else {
         anyhow::bail!("agent is a profile, not `all`");
     };
@@ -1118,7 +1129,7 @@ async fn a_tool_profile_narrows_what_is_advertised_and_served() -> anyhow::Resul
         err.message
     );
 
-    assert_eq!(server().await?.advertised_tools().len(), 42);
+    assert_eq!(server().await?.advertised_tools().len(), 44);
     // A connection that asked for the agent's tools is advertised those.
     let known = McpServer::all_tool_names();
     let agent = crate::profile::ToolProfile::asked("agent", &known)
