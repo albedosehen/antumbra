@@ -47,6 +47,10 @@ use crate::{AntumbraError, Memory, MemoryNetwork, Result};
 /// The longest a tag may be, in characters.
 pub const MAX_TAG_CHARS: usize = 48;
 
+/// The longest an `org:name` tag may be: a repository's group path and name,
+/// which on a host that nests groups runs past [`MAX_TAG_CHARS`].
+pub const MAX_REPO_TAG_CHARS: usize = 160;
+
 /// The most tags a memory stores of its own (negations included). Derived
 /// tags are not counted: they are not stored.
 pub const MAX_STORED: usize = 16;
@@ -204,8 +208,11 @@ impl Tag {
 /// A tag as tags are kept: trimmed, lowercased, a leading `#` dropped, and
 /// runs of spaces and dashes made one dash; letters, digits and `_ . / :`
 /// kept, with at most one `:`. `None` for anything else, or for nothing, or
-/// for more than [`MAX_TAG_CHARS`] characters. A leading `-` is dropped too:
-/// a negation is how a removal is stored, never something a caller types.
+/// for more than [`MAX_TAG_CHARS`] characters ([`MAX_REPO_TAG_CHARS`] for an
+/// `org:name` one, since a repository's path can be long). A leading `-` is
+/// dropped too: a negation is how a removal is stored, never something a
+/// caller types. `none` is not a tag: it is what every way of narrowing says
+/// for "not set", here and on the Share page.
 pub fn normalize(raw: &str) -> Option<String> {
     let lowered = raw.trim().trim_start_matches('#').to_lowercase();
     let mut out = String::with_capacity(lowered.len());
@@ -221,9 +228,17 @@ pub fn normalize(raw: &str) -> Option<String> {
         }
     }
     let out = out.trim_matches(|c: char| matches!(c, '-' | '_' | '.' | '/' | ':'));
-    let fits = !out.is_empty() && out.chars().count() <= MAX_TAG_CHARS;
+    let most = if out.contains(':') {
+        MAX_REPO_TAG_CHARS
+    } else {
+        MAX_TAG_CHARS
+    };
+    let fits = !out.is_empty() && out.chars().count() <= most && out != NONE;
     (fits && out.matches(':').count() <= 1).then(|| out.to_string())
 }
+
+/// What a way of narrowing says for "not set", so never a tag.
+pub const NONE: &str = "none";
 
 /// The tag a repository slug is shown as: `github.com/oneiriq/antumbra` is
 /// `oneiriq:antumbra`. The host is dropped (one person's repositories are
@@ -250,13 +265,12 @@ pub fn device_tag(host: &str) -> Option<String> {
 }
 
 /// The group a STORED tag belongs to, read from the tag alone: a kind's name
-/// is a kind, `org:name` is a repository, and anything else is a topic. A
-/// machine is only ever a derived tag.
+/// is a kind, and anything else is a topic. A repository and a machine are
+/// only ever derived tags, read off an anchor and a host: a topic such as
+/// `rust:async` has the shape of `org:name` and is no repository.
 pub fn facet_of_stored(name: &str) -> Facet {
     if Kind::parse(name).is_some() {
         Facet::Kind
-    } else if name.contains(':') {
-        Facet::Repo
     } else {
         Facet::Topic
     }
@@ -670,11 +684,20 @@ pub fn kinds(m: &Memory) -> Vec<Kind> {
 /// The tags read off `m`: where it applies, then what kind of note it is.
 pub fn derived(m: &Memory) -> Vec<Tag> {
     let mut tags = Vec::new();
-    let repo = GitProvenance::from_evidence(&m.evidence).and_then(|p| repo_tag(&p.repo));
-    if let Some(repo) = repo {
-        tags.push(Tag::derived(Facet::Repo, repo));
-    } else if let Some(device) = m.author_host.as_deref().and_then(device_tag) {
-        tags.push(Tag::derived(Facet::Device, device));
+    // An anchored memory applies to its repository whichever machine wrote
+    // it, so it is never tagged with the machine, even when its slug cannot
+    // make a tag.
+    match GitProvenance::from_evidence(&m.evidence) {
+        Some(anchor) => {
+            if let Some(repo) = repo_tag(&anchor.repo) {
+                tags.push(Tag::derived(Facet::Repo, repo));
+            }
+        }
+        None => {
+            if let Some(device) = m.author_host.as_deref().and_then(device_tag) {
+                tags.push(Tag::derived(Facet::Device, device));
+            }
+        }
     }
     tags.extend(
         kinds(m)
@@ -755,18 +778,32 @@ pub fn for_new(m: &Memory, raw: &[String]) -> Vec<String> {
     out
 }
 
+/// The record kinds whose tags are not edited: each reads the time the
+/// memory last changed as a clock (when a dependency claim was last seen,
+/// when a skill was last used, how long a proposed behavior has waited), and
+/// an edit is a change, so it would move the clock. A record's kind is its
+/// tag. A handoff reads no such clock and is tagged like any memory.
+const CLOCKED: [Kind; 3] = [Kind::Behavior, Kind::Dependency, Kind::Housekeeping];
+
 /// `m`'s stored tags after adding `add` and taking away `remove`. Taking
 /// away a derived tag stores its negation, so it stays away; adding it back
-/// drops the negation. A tag in both lists is added. Refused when a tag is
-/// not one ([`normalize`]) or the memory would store more than
-/// [`MAX_STORED`]; `m` itself is not changed.
+/// drops the negation. A tag in both lists is added. Refused when `m` is a
+/// record whose changes are a clock ([`CLOCKED`]), when a tag is not one
+/// ([`normalize`]), or when the memory would keep more than [`MAX_STORED`]
+/// tags of its own (a negation, which takes one away, is not counted); `m`
+/// itself is not changed.
 pub fn edit(m: &Memory, add: &[String], remove: &[String]) -> Result<Vec<String>> {
+    if let Some(kind) = record_kind(m).filter(|kind| CLOCKED.contains(kind)) {
+        return Err(AntumbraError::Rejected(format!(
+            "this memory is a {kind} record, whose last change is a clock (when it was last seen, used or recorded), so its tags are not edited; its kind is its tag"
+        )));
+    }
     let clean = |raw: &[String]| -> Result<Vec<String>> {
         raw.iter()
             .map(|t| {
                 normalize(t).ok_or_else(|| {
                     AntumbraError::Rejected(format!(
-                        "`{t}` is not a tag: a tag is letters, digits and `- _ . / :`, at most {MAX_TAG_CHARS} characters"
+                        "`{t}` is not a tag: a tag is letters, digits and `- _ . / :`, at most {MAX_TAG_CHARS} characters ({MAX_REPO_TAG_CHARS} for `org:name`), and not `{NONE}`"
                     ))
                 })
             })
@@ -789,7 +826,7 @@ pub fn edit(m: &Memory, add: &[String], remove: &[String]) -> Result<Vec<String>
             stored.push(tag.clone());
         }
     }
-    if stored.len() > MAX_STORED {
+    if stored.iter().filter(|s| !s.starts_with(NOT)).count() > MAX_STORED {
         return Err(AntumbraError::Rejected(format!(
             "a memory keeps at most {MAX_STORED} tags of its own (and the ones it is given for where it applies and what kind it is)"
         )));

@@ -8,6 +8,7 @@ use chrono::Utc;
 
 use antumbra_core::{CompartmentId, ExpertId, Memory, MemoryId, MemoryNetwork, TenantId};
 use antumbra_store::repo::memory;
+use antumbra_store::repo::memory::TagWrite;
 use antumbra_store::testing;
 
 #[tokio::test]
@@ -265,9 +266,17 @@ async fn tags_persist_are_replaced_and_cleared() -> Result<()> {
         .any(|m| m.id.as_str() == "memory:plain" && m.tags.is_empty()));
 
     let later = Utc::now();
-    let Some(edited) = memory::set_tags(&store, &ws, &id, vec!["dashboard".into()], later).await?
+    let TagWrite::Written(edited) = memory::set_tags(
+        &store,
+        &ws,
+        &id,
+        &read.tags,
+        vec!["dashboard".into()],
+        later,
+    )
+    .await?
     else {
-        anyhow::bail!("set_tags found no memory");
+        anyhow::bail!("set_tags did not write");
     };
     assert_eq!(edited.tags, vec!["dashboard".to_string()]);
     assert!(
@@ -279,16 +288,41 @@ async fn tags_persist_are_replaced_and_cleared() -> Result<()> {
         "the rest of the row stands"
     );
 
-    let Some(cleared) = memory::set_tags(&store, &ws, &id, Vec::new(), Utc::now()).await? else {
-        anyhow::bail!("set_tags found no memory to clear");
+    // An edit made from tags that have since changed writes nothing and says
+    // what they are now, so it can be made again on them.
+    let stale =
+        memory::set_tags(&store, &ws, &id, &read.tags, vec!["x".into()], Utc::now()).await?;
+    let TagWrite::Moved(now) = stale else {
+        anyhow::bail!("an edit from stale tags was not refused as moved: {stale:?}");
+    };
+    assert_eq!(now.tags, vec!["dashboard".to_string()]);
+
+    let TagWrite::Written(cleared) =
+        memory::set_tags(&store, &ws, &id, &now.tags, Vec::new(), Utc::now()).await?
+    else {
+        anyhow::bail!("set_tags did not clear");
     };
     assert!(cleared.tags.is_empty());
 
+    // A memory written before tags were stores none, and is edited from none.
+    let TagWrite::Written(first) = memory::set_tags(
+        &store,
+        &ws,
+        &MemoryId::new("memory:plain"),
+        &[],
+        vec!["first".into()],
+        Utc::now(),
+    )
+    .await?
+    else {
+        anyhow::bail!("an untagged memory could not be tagged");
+    };
+    assert_eq!(first.tags, vec!["first".to_string()]);
+
     let other = TenantId::new("ws:other");
-    assert!(
-        memory::set_tags(&store, &other, &id, vec!["x".into()], Utc::now())
-            .await?
-            .is_none(),
+    assert_eq!(
+        memory::set_tags(&store, &other, &id, &[], vec!["x".into()], Utc::now()).await?,
+        TagWrite::Absent,
         "another tenant cannot tag it"
     );
     let Some(after) = memory::get(&store, &ws, &id).await? else {

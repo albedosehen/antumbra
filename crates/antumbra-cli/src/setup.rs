@@ -1711,6 +1711,56 @@ fn registration_of(printed: &str) -> Registration {
     }
 }
 
+/// The bridge's program and arguments as setup registers them: what an
+/// organization's `serverCommand` entry has to name, exactly.
+fn bridge_command(program: &agents::Program) -> Vec<String> {
+    let server = claude_server(program);
+    let mut command = vec![server["command"].as_str().unwrap_or_default().to_string()];
+    command.extend(
+        server["args"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned),
+    );
+    command
+}
+
+/// The program and arguments of a stdio registration, from what `claude mcp
+/// get antumbra` prints: what Claude Code matches a `serverCommand` entry
+/// against. `None` for a registration that starts nothing, one by address.
+fn registered_command(printed: &str) -> Option<Vec<String>> {
+    let field = |name: &str| {
+        printed.lines().find_map(|line| {
+            line.trim()
+                .strip_prefix(name)
+                .and_then(|rest| rest.strip_prefix(':'))
+                .map(str::trim)
+        })
+    };
+    let program = field("Command").filter(|program| !program.is_empty())?;
+    let mut command = vec![program.to_string()];
+    command.extend(
+        field("Args")
+            .into_iter()
+            .flat_map(str::split_whitespace)
+            .map(str::to_owned),
+    );
+    Some(command)
+}
+
+/// What `claude mcp get antumbra` prints, when the server is registered.
+fn claude_mcp_get(claude: &Path) -> Option<String> {
+    Command::new(claude)
+        .args(["mcp", "get", CLAUDE_SERVER])
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
 /// The command that runs a script: bash, or Windows PowerShell (which every
 /// Windows machine has; the hooks need nothing newer).
 fn script_command(path: &Path) -> String {
@@ -1849,17 +1899,65 @@ fn connect_claude(
     // request.
     let program = agents::Program::this(find_program("antumbra").is_some());
     let server = claude_server(&program).to_string();
+    // What the organization's settings, and the user's as setup leaves them,
+    // make of the bridge. Claude Code matches a stdio server by its command
+    // or its name, never by an address, so a list that admits the server by
+    // its URL does not admit the bridge.
+    let sources: Vec<policy::Source> = managed::files(&managed::dir())
+        .into_iter()
+        .map(|(path, object)| policy::Source::managed(path, Value::Object(object)))
+        .chain([policy::Source::user(
+            path.clone(),
+            serde_json::from_str(&wired.text).unwrap_or(Value::Null),
+        )])
+        .collect();
+    let fixed = policy::fixed(&managed::dir());
+    let bridge = bridge_command(&program);
+    let held_back = server_held_back(
+        &policy::stdio_server(&sources, fixed.as_ref(), CLAUDE_SERVER, &bridge),
+        &bridge.join(" "),
+        None,
+    );
+    let warn_held_back = |also: &str| {
+        if let Some((said, fix)) = &held_back {
+            steps.warn(format!("{said}{also}"));
+            steps.info(fix.clone());
+        }
+    };
     match find_program("claude") {
         None => {
+            warn_held_back("");
             steps.warn("the claude command is not on your PATH, so the MCP server is not registered. Once it is:");
             steps.info(format!(
                 "claude mcp add-json antumbra --scope user '{server}'"
             ));
         }
         Some(_) if steps.dry_run => {
+            warn_held_back("");
             steps.would("register the MCP server \"antumbra\" with Claude Code (user scope)");
         }
         Some(claude) => {
+            // Registering again never turns a server that loads into one that
+            // does not: a registration by address that the settings admit is
+            // kept while the bridge would be kept out.
+            if held_back.is_some() {
+                let by_address = claude_mcp_get(&claude).as_deref().map(registration_of)
+                    == Some(Registration::Address);
+                let address_loads = by_address
+                    && policy::server(
+                        &sources,
+                        fixed.as_ref(),
+                        CLAUDE_SERVER,
+                        &format!("{url}/mcp"),
+                    ) == policy::Server::Loads;
+                if address_loads {
+                    warn_held_back(
+                        "; the registration by its address, which they admit, is left as it is until they do",
+                    );
+                    return Ok(());
+                }
+                warn_held_back("");
+            }
             let _ = Command::new(&claude)
                 .args(["mcp", "remove", "antumbra", "--scope", "user"])
                 .stdout(Stdio::null())
@@ -2145,12 +2243,12 @@ fn hooks_held_back(hooks: &policy::Hooks, gateway: Option<&Path>) -> Option<(Str
 }
 
 /// What the check says when a file keeps Claude Code from loading the MCP
-/// server setup registered at `url`, and what to do about it. Nothing when it
-/// loads. `gateway` is the settings file Unity Gateway passes, where the
+/// server setup registered, shown as `what` (its address, or the command that
+/// starts it), and what to do about it. Nothing when it loads. `gateway` is the settings file Unity Gateway passes, where the
 /// launch judged is its.
 fn server_held_back(
     server: &policy::Server,
-    url: &str,
+    what: &str,
     gateway: Option<&Path>,
 ) -> Option<(String, String)> {
     let policy::Server::Blocked { by, managed, why } = server else {
@@ -2168,7 +2266,7 @@ fn server_held_back(
             THEIRS.to_string(),
         ),
         policy::Why::Denied => (
-            format!("a deniedMcpServers entry in {by} blocks the MCP server \"{CLAUDE_SERVER}\" ({url}), so it is not connected"),
+            format!("a deniedMcpServers entry in {by} blocks the MCP server \"{CLAUDE_SERVER}\" ({what}), so it is not connected"),
             match whose {
                 Whose::Organization => THEIRS.to_string(),
                 Whose::Workspace => WORKSPACES.to_string(),
@@ -2176,7 +2274,7 @@ fn server_held_back(
             },
         ),
         policy::Why::Unlisted { entry, open } => (
-            format!("{by} lists the MCP servers Claude Code may load (allowedMcpServers), and \"{CLAUDE_SERVER}\" ({url}) is not one, so it is not connected"),
+            format!("{by} lists the MCP servers Claude Code may load (allowedMcpServers), and \"{CLAUDE_SERVER}\" ({what}) is not one, so it is not connected"),
             match (whose, *open) {
                 (Whose::User, _) => format!("add {entry} to allowedMcpServers in that file"),
                 (Whose::Workspace, _) => format!("{WORKSPACES}, to add {entry}"),
@@ -2331,7 +2429,6 @@ fn check(args: &CheckArgs) -> anyhow::Result<()> {
     let fixed = policy::fixed(&managed::dir());
     let server_url = format!("{url}/mcp");
     let hooks_run = policy::hooks(&plain);
-    let server_loads = policy::server(&plain, fixed.as_ref(), CLAUDE_SERVER, &server_url);
     // A setup that recorded its agents is checked for those. One from before
     // setup recorded them connected Claude Code, and is checked for that.
     let recorded: Option<Vec<String>> = state.get("agents").and_then(Value::as_array).map(|all| {
@@ -2348,6 +2445,36 @@ fn check(args: &CheckArgs) -> anyhow::Result<()> {
             "    Claude Code is not one of this setup's agents, so its settings were not checked"
         );
     }
+    // How Claude Code reaches the server, which decides the entries an
+    // organization's lists match it by: a registration by address by its URL,
+    // a stdio one by its command. With nothing registered, the bridge setup
+    // registers is what is judged.
+    let claude_program = find_program("claude");
+    let printed = claude_program
+        .as_ref()
+        .filter(|_| claude_connected)
+        .and_then(|claude| claude_mcp_get(claude));
+    let registered = printed.as_deref().map(registration_of);
+    let command = printed
+        .as_deref()
+        .and_then(registered_command)
+        .unwrap_or_else(|| {
+            bridge_command(&agents::Program::this(find_program("antumbra").is_some()))
+        });
+    let by_address = registered == Some(Registration::Address);
+    let judge = |sources: &[policy::Source]| {
+        if by_address {
+            policy::server(sources, fixed.as_ref(), CLAUDE_SERVER, &server_url)
+        } else {
+            policy::stdio_server(sources, fixed.as_ref(), CLAUDE_SERVER, &command)
+        }
+    };
+    let shown = if by_address {
+        server_url.clone()
+    } else {
+        command.join(" ")
+    };
+    let server_loads = judge(&plain);
     if claude_connected {
         let scripts = hooks::scripts_in(&settings);
         for (event, script, _) in platform_hooks() {
@@ -2414,19 +2541,12 @@ fn check(args: &CheckArgs) -> anyhow::Result<()> {
         // A server the organization keeps out is gone from Claude Code's own
         // list, and registering it again is refused, so that is what is said.
         match (
-            server_held_back(&server_loads, &server_url, None),
-            find_program("claude"),
+            server_held_back(&server_loads, &shown, None),
+            claude_program.as_ref(),
         ) {
             (Some((said, fix)), _) => fail(said, fix),
-            (None, Some(claude)) => {
-                let printed = Command::new(claude)
-                    .args(["mcp", "get", CLAUDE_SERVER])
-                    .stderr(Stdio::null())
-                    .output()
-                    .ok()
-                    .filter(|out| out.status.success())
-                    .map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
-                match printed.as_deref().map(registration_of) {
+            (None, Some(_)) => {
+                match registered {
                     None => fail(
                         "the MCP server \"antumbra\" is not registered".into(),
                         "run setup again".into(),
@@ -2510,8 +2630,8 @@ fn check(args: &CheckArgs) -> anyhow::Result<()> {
             {
                 fail(through_ug(said), fix);
             }
-            let server_there = policy::server(&through, fixed.as_ref(), CLAUDE_SERVER, &server_url);
-            if let Some((said, fix)) = server_held_back(&server_there, &server_url, gateway)
+            let server_there = judge(&through);
+            if let Some((said, fix)) = server_held_back(&server_there, &shown, gateway)
                 .filter(|_| server_there != server_loads)
             {
                 fail(through_ug(said), fix);
@@ -3178,6 +3298,27 @@ mod tests {
         anyhow::ensure!(registration_of(address) == Registration::Address);
         anyhow::ensure!(registration_of(other) == Registration::Other);
         anyhow::ensure!(registration_of("") == Registration::Other);
+        // What an organization's serverCommand entry is matched against: the
+        // command Claude Code holds, read back, which is what setup registers.
+        let expected = bridge_command(&agents::Program::Named);
+        anyhow::ensure!(
+            expected == ["antumbra", "mcp", "bridge", "--agent", "claude"],
+            "{expected:?}"
+        );
+        anyhow::ensure!(registered_command(bridge) == Some(expected.clone()));
+        anyhow::ensure!(registered_command(&bridge.replace('\n', "\r\n")) == Some(expected));
+        anyhow::ensure!(
+            registered_command(address).is_none(),
+            "a registration by address starts nothing"
+        );
+        anyhow::ensure!(
+            registered_command(other)
+                == Some(
+                    ["npx", "some-other-server", "--mcp", "bridge"]
+                        .map(String::from)
+                        .to_vec()
+                )
+        );
         Ok(())
     }
 

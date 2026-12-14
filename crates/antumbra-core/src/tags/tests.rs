@@ -37,10 +37,79 @@ fn normalize_keeps_what_a_tag_may_hold() -> anyhow::Result<()> {
         "what?",
         "a,b",
         &"x".repeat(49),
+        "none",
+        " None ",
     ] {
         assert_eq!(normalize(not), None, "{not:?}");
     }
     assert!(normalize(&"x".repeat(48)).is_some());
+    // An `org:name` tag may run longer: a repository's path can.
+    let long = format!("group/sub:{}", "x".repeat(MAX_REPO_TAG_CHARS - 10));
+    assert_eq!(normalize(&long).as_deref(), Some(long.as_str()));
+    assert_eq!(normalize(&format!("{long}x")), None);
+    Ok(())
+}
+
+#[test]
+fn a_long_repository_path_is_still_its_tag_and_never_the_machine() -> anyhow::Result<()> {
+    let slug = "gitlab.com/my-company/platform-team/infrastructure-terraform-modules";
+    let tag = "my-company/platform-team:infrastructure-terraform-modules";
+    assert_eq!(repo_tag(slug).as_deref(), Some(tag));
+    let anchored = memory(MemoryNetwork::World, "The module pins the provider.")
+        .by("user:a", "laptop")
+        .with_evidence(vec![GitProvenance::new(slug, "0123abc").to_evidence()]);
+    let tags = of(&anchored);
+    assert_eq!(tags.first().map(|t| t.name.as_str()), Some(tag));
+    assert!(has_all(&tags, &wanted(&[tag.to_string()])));
+    // An anchor whose slug makes no tag gives no scope tag, not the machine.
+    let odd = memory(MemoryNetwork::World, "x")
+        .by("user:a", "laptop")
+        .with_evidence(vec![
+            GitProvenance::new("github.com/o/r~x", "0123abc").to_evidence()
+        ]);
+    assert!(
+        !of(&odd).iter().any(|t| t.facet == Facet::Device),
+        "{:?}",
+        of(&odd)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_records_clock_is_not_moved_by_tagging_it() -> anyhow::Result<()> {
+    let claim = Claim::new("github.com/o/a", "github.com/o/b", Source::Declared, "");
+    let edge = memory(MemoryNetwork::World, &claim.content()).with_evidence(claim.evidence(None));
+    let behavior = memory(MemoryNetwork::Opinion, "Never stack a pull request.")
+        .with_evidence(vec![status_evidence(Status::Proposed)]);
+    let counter = memory(MemoryNetwork::World, "[skill-use:review] 3").volatile(true);
+    for record in [edge, behavior, counter] {
+        let Err(AntumbraError::Rejected(why)) = edit(&record, &["infra".into()], &[]) else {
+            anyhow::bail!("a record was tagged: {}", record.content);
+        };
+        assert!(why.contains("record"), "{why}");
+    }
+    // A handoff keeps no such clock, and is tagged like any memory.
+    let handoff = memory(MemoryNetwork::Bank, "Rerun it.")
+        .with_evidence(vec![handoff::for_evidence("desktop")]);
+    assert_eq!(
+        edit(&handoff, &["gpu".into()], &[])?,
+        vec!["gpu".to_string()]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_full_memory_can_still_take_a_derived_tag_away() -> anyhow::Result<()> {
+    let m = memory(MemoryNetwork::Bank, "v0.5.3 is tagged and published.").by("user:a", "laptop");
+    let many: Vec<String> = (0..40).map(|i| format!("t{i}")).collect();
+    let m = m.clone().with_tags(for_new(&m, &many));
+    assert_eq!(m.tags.len(), MAX_STORED);
+    let stored = edit(&m, &[], &["release".into()])?;
+    assert!(stored.contains(&"-release".to_string()));
+    assert!(!names(&m.clone().with_tags(stored)).contains(&"release".to_string()));
+    let Err(AntumbraError::Rejected(_)) = edit(&m, &["one-more".into()], &[]) else {
+        anyhow::bail!("a 17th tag of its own was kept");
+    };
     Ok(())
 }
 
@@ -200,13 +269,14 @@ fn stored_tags_follow_derived_ones_and_negations_hide_them() -> anyhow::Result<(
         .iter()
         .map(|t| (t.facet, t.name.as_str(), t.derived))
         .collect();
+    // A stored `o:other` has a repository's shape but no anchor: a topic.
     assert_eq!(
         by,
         vec![
-            (Facet::Repo, "o:other", false),
             (Facet::Device, "laptop", true),
             (Facet::Kind, "decision", false),
             (Facet::Topic, "hooks", false),
+            (Facet::Topic, "o:other", false),
         ]
     );
     assert!(has_all(&tags, &["laptop".into(), "hooks".into()]));
@@ -356,7 +426,11 @@ fn a_rule_shaped_opening_and_a_bracket_name_a_convention() -> anyhow::Result<()>
 #[test]
 fn a_stored_tag_is_grouped_by_what_it_names() -> anyhow::Result<()> {
     assert_eq!(facet_of_stored("decision"), Facet::Kind);
-    assert_eq!(facet_of_stored("o:r"), Facet::Repo);
+    assert_eq!(
+        facet_of_stored("rust:async"),
+        Facet::Topic,
+        "only an anchor makes a repository"
+    );
     assert_eq!(facet_of_stored("hooks"), Facet::Topic);
     for kind in Kind::ALL {
         assert_eq!(Kind::parse(kind.as_str()), Some(kind));

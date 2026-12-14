@@ -98,6 +98,11 @@ pub(super) struct CandidateView {
     /// Its tags, as `memory_tags` lists them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) tags: Vec<String>,
+    /// With `full`: the tags it was given, by its writer or a person, as
+    /// `store_memory` takes them: what copying it elsewhere carries. Not the
+    /// ones read off it, which the copy is given again where it lands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) given_tags: Vec<String>,
     /// What was decided, when anything was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) state: Option<String>,
@@ -408,7 +413,11 @@ impl McpServer {
             count("repo", m.repo.as_deref());
             count("host", m.memory.author_host.as_deref());
             count("month", Some(m.month.as_str()));
-            // A memory counts once under each tag it carries.
+            // A memory counts once under each tag it carries, and one with
+            // none under `none`, as the other ways of narrowing count it.
+            if m.tags.is_empty() {
+                count("tag", None);
+            }
             for tag in &m.tags {
                 count("tag", Some(tag));
             }
@@ -436,6 +445,16 @@ impl McpServer {
                     created_at: m.memory.created_at.to_rfc3339(),
                     reinforcement: m.memory.reinforcement,
                     tags: m.tags.clone(),
+                    given_tags: if p.full {
+                        m.memory
+                            .tags
+                            .iter()
+                            .filter(|t| !t.starts_with(antumbra_core::tags::NOT))
+                            .cloned()
+                            .collect()
+                    } else {
+                        Vec::new()
+                    },
                     state: m.choice.map(|c| c.as_str().to_string()),
                     held: m.held.map(|h| h.as_str().to_string()),
                     leaning: leaning(m),

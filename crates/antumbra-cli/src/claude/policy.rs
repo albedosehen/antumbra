@@ -1,7 +1,8 @@
 //! What an organization's settings stop of what setup wires into Claude Code.
 //!
-//! Setup adds hooks to the user's own settings and registers a remote MCP
-//! server, `antumbra`, for the user. An organization can stop either from its
+//! Setup adds hooks to the user's own settings and registers an MCP server,
+//! `antumbra`, for the user: the bridge, a stdio server, or on a machine set up
+//! before it, the server's address. An organization can stop either from its
 //! managed settings, and Claude Code then says nothing: the hooks are not
 //! run, or the server is gone from `/mcp`, and a check that reads back only
 //! what setup wrote calls everything in place. So the check reads what the
@@ -17,10 +18,13 @@
 //! - **The server.** A `managed-mcp.json` fixes the set of servers, so one it
 //!   does not name is not loaded. `strictPluginOnlyCustomization`, when it is
 //!   `true` or names `mcp`, leaves out the ones a user registered. A
-//!   `deniedMcpServers` entry in any file blocks a server it matches. And
-//!   once any file sets `allowedMcpServers`, a remote server loads only when
-//!   a `serverUrl` entry matches its address, or, in a list with no
-//!   `serverUrl` entry, a `serverName` entry names it. The lists of every
+//!   `deniedMcpServers` entry in any file blocks a server it matches, by
+//!   name, address or command. And once any file sets `allowedMcpServers`, a
+//!   remote server loads only when a `serverUrl` entry matches its address,
+//!   or, in a list with no `serverUrl` entry, a `serverName` entry names it;
+//!   a stdio server loads only when a `serverCommand` entry names its program
+//!   and arguments exactly, or, in a list with no `serverCommand` entry, a
+//!   `serverName` entry names it. The lists of every
 //!   file are one list, unless the organization sets
 //!   `allowManagedMcpServersOnly`, which keeps the allowlist to its own.
 //!
@@ -148,9 +152,64 @@ pub enum Server {
     },
 }
 
+/// How a registered server is started, which decides the entries that match
+/// it: a remote one by its address, a stdio one by its command.
+#[derive(Debug, Clone, Copy)]
+enum Kind<'a> {
+    /// A remote (HTTP or SSE) server at this address.
+    Remote(&'a str),
+    /// A stdio server started by this program and these arguments.
+    Stdio(&'a [String]),
+}
+
+impl Kind<'_> {
+    /// The allowlist key that, once any entry uses it, admits this kind of
+    /// server alone: a name then no longer does.
+    fn key(self) -> &'static str {
+        match self {
+            Kind::Remote(_) => "serverUrl",
+            Kind::Stdio(_) => "serverCommand",
+        }
+    }
+
+    /// Whether `entry` matches this server by address or by command.
+    fn matched_by(self, entry: &Value) -> bool {
+        match self {
+            Kind::Remote(url) => addresses(entry, url),
+            Kind::Stdio(command) => commands(entry, command),
+        }
+    }
+
+    /// The entry, in this kind's form, that admits this server.
+    fn entry(self) -> Value {
+        match self {
+            Kind::Remote(url) => json!({ "serverUrl": url }),
+            Kind::Stdio(command) => json!({ "serverCommand": command }),
+        }
+    }
+}
+
 /// Whether the remote server registered as `name` at `url` loads, under
 /// `sources` and the `managed-mcp.json` in `fixed`, where there is one.
 pub fn server(sources: &[Source], fixed: Option<&Source>, name: &str, url: &str) -> Server {
+    judge(sources, fixed, name, Kind::Remote(url))
+}
+
+/// Whether the stdio server registered as `name`, started by `command` (the
+/// program, then its arguments), loads, under `sources` and the
+/// `managed-mcp.json` in `fixed`, where there is one. A `serverCommand`
+/// entry matches it only when it names the same program and arguments
+/// exactly, and no `serverUrl` entry matches it at all.
+pub fn stdio_server(
+    sources: &[Source],
+    fixed: Option<&Source>,
+    name: &str,
+    command: &[String],
+) -> Server {
+    judge(sources, fixed, name, Kind::Stdio(command))
+}
+
+fn judge(sources: &[Source], fixed: Option<&Source>, name: &str, kind: Kind<'_>) -> Server {
     let blocked = |source: &Source, why: Why| Server::Blocked {
         by: source.path.clone(),
         managed: source.managed,
@@ -176,7 +235,7 @@ pub fn server(sources: &[Source], fixed: Option<&Source>, name: &str, url: &str)
         let denied = list(source, "deniedMcpServers")
             .into_iter()
             .flatten()
-            .any(|entry| names(entry, name) || addresses(entry, url));
+            .any(|entry| names(entry, name) || kind.matched_by(entry));
         if denied {
             return blocked(source, Why::Denied);
         }
@@ -198,10 +257,11 @@ pub fn server(sources: &[Source], fixed: Option<&Source>, name: &str, url: &str)
     };
     let entries = || lists.iter().flat_map(|(_, list)| list.iter());
     // Once a list holds an address, a remote server is admitted by address
-    // alone: a name no longer does it.
-    let by_address = entries().any(|entry| entry.get("serverUrl").is_some());
-    let admitted = if by_address {
-        entries().any(|entry| addresses(entry, url))
+    // alone, and once it holds a command, a stdio server by command alone: a
+    // name no longer does it.
+    let by_form = entries().any(|entry| entry.get(kind.key()).is_some());
+    let admitted = if by_form {
+        entries().any(|entry| kind.matched_by(entry))
     } else {
         entries().any(|entry| names(entry, name))
     };
@@ -214,8 +274,8 @@ pub fn server(sources: &[Source], fixed: Option<&Source>, name: &str, url: &str)
         .map(|(source, _)| *source)
         .find(|source| source.managed)
         .unwrap_or(first);
-    let entry = if by_address {
-        json!({ "serverUrl": url })
+    let entry = if by_form {
+        kind.entry()
     } else {
         json!({ "serverName": name })
     };
@@ -236,6 +296,21 @@ fn list<'a>(source: &'a Source, key: &str) -> Option<&'a Vec<Value>> {
 /// Whether `entry` is a `serverName` entry for `name`. A name matches whole.
 fn names(entry: &Value, name: &str) -> bool {
     entry.get("serverName").and_then(Value::as_str) == Some(name)
+}
+
+/// Whether `entry` is a `serverCommand` entry naming exactly `command`: the
+/// same program and the same arguments, in order.
+fn commands(entry: &Value, command: &[String]) -> bool {
+    entry
+        .get("serverCommand")
+        .and_then(Value::as_array)
+        .is_some_and(|parts| {
+            parts.len() == command.len()
+                && parts
+                    .iter()
+                    .zip(command)
+                    .all(|(part, arg)| part.as_str() == Some(arg.as_str()))
+        })
 }
 
 /// Whether `entry` is a `serverUrl` entry whose pattern matches `url`.
@@ -364,6 +439,107 @@ mod tests {
 
     fn mine(settings: Value) -> Source {
         Source::user(PathBuf::from("settings.json"), settings)
+    }
+
+    /// The bridge, as setup registers it.
+    fn bridge() -> Vec<String> {
+        ["antumbra", "mcp", "bridge", "--agent", "claude"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+    }
+
+    /// A stdio server is judged by its command and its name, never by an
+    /// address: an organization that admits Antumbra by its URL does not
+    /// admit the bridge, and a URL it denies does not block it.
+    #[test]
+    fn a_stdio_server_is_judged_by_its_command_and_not_its_address() {
+        let bridge = bridge();
+        let unlisted = |entry: Value| Server::Blocked {
+            by: PathBuf::from("managed-settings.json"),
+            managed: true,
+            why: Why::Unlisted {
+                entry: entry.to_string(),
+                open: true,
+            },
+        };
+        // Admitted by its URL only: the bridge is not admitted, and the
+        // entry that would admit it is its name, since the list holds no
+        // command.
+        let by_url = [theirs(json!({
+            "allowedMcpServers": [{ "serverUrl": "https://antumbra.example/*" }]
+        }))];
+        assert_eq!(
+            stdio_server(&by_url, None, NAME, &bridge),
+            unlisted(json!({ "serverName": NAME }))
+        );
+        // A name admits it while the list holds no command.
+        let by_name = [theirs(json!({
+            "allowedMcpServers": [{ "serverUrl": "https://other.example/*" }, { "serverName": NAME }]
+        }))];
+        assert_eq!(stdio_server(&by_name, None, NAME, &bridge), Server::Loads);
+        // Once the list holds a command, only the exact command does.
+        let by_command = |command: Value| {
+            [theirs(json!({
+                "allowedMcpServers": [{ "serverName": NAME }, { "serverCommand": command }]
+            }))]
+        };
+        assert_eq!(
+            stdio_server(
+                &by_command(json!(["npx", "-y", "approved"])),
+                None,
+                NAME,
+                &bridge
+            ),
+            unlisted(json!({ "serverCommand": bridge }))
+        );
+        assert_eq!(
+            stdio_server(&by_command(json!(bridge)), None, NAME, &bridge),
+            Server::Loads
+        );
+        // Exactly: other arguments, or the program by another path, are not it.
+        for near in [
+            json!(["antumbra", "mcp", "bridge"]),
+            json!(["antumbra", "mcp", "bridge", "--agent", "claude", "--extra"]),
+            json!([
+                "/usr/local/bin/antumbra",
+                "mcp",
+                "bridge",
+                "--agent",
+                "claude"
+            ]),
+        ] {
+            assert!(
+                matches!(
+                    stdio_server(&by_command(near.clone()), None, NAME, &bridge),
+                    Server::Blocked { .. }
+                ),
+                "{near}"
+            );
+        }
+        // The denylist: a URL never blocks it; its command or its name does.
+        let denied = |entry: Value| [theirs(json!({ "deniedMcpServers": [entry] }))];
+        assert_eq!(
+            stdio_server(
+                &denied(json!({ "serverUrl": "*://*/*" })),
+                None,
+                NAME,
+                &bridge
+            ),
+            Server::Loads
+        );
+        for entry in [
+            json!({ "serverCommand": bridge }),
+            json!({ "serverName": NAME }),
+        ] {
+            assert!(matches!(
+                stdio_server(&denied(entry), None, NAME, &bridge),
+                Server::Blocked {
+                    why: Why::Denied,
+                    ..
+                }
+            ));
+        }
     }
 
     /// The rows of the vendor's table of what common patterns allow.
