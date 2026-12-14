@@ -334,3 +334,150 @@ async fn a_tag_is_given_and_a_derived_one_kept_away() -> anyhow::Result<()> {
     assert!(e.message.contains("no memory"), "{}", e.message);
     Ok(())
 }
+
+/// A tag given by hand in an `org:name` shape is a topic on its own, but where
+/// a memory is anchored to that repository it is one tag with it, filed as
+/// the repository.
+#[tokio::test]
+async fn a_given_tag_is_one_tag_with_the_repository_it_names() -> anyhow::Result<()> {
+    let s = server().await?;
+    stored(
+        &s,
+        anchored("Root cause: the hook read the wrong file.", &[]),
+    )
+    .await?;
+    stored(
+        &s,
+        serde_json::json!({ "content": "The NAS answers on port 5000.", "network": "world", "tags": ["oneiriq:antumbra", "rust:async"] }),
+    )
+    .await?;
+    let all = s.call_tool("memory_tags", serde_json::json!({})).await?;
+    let entries: Vec<(String, String, u64)> = all["tags"]
+        .as_array()
+        .map(|t| {
+            t.iter()
+                .map(|t| {
+                    (
+                        t["tag"].as_str().unwrap_or_default().to_string(),
+                        t["facet"].as_str().unwrap_or_default().to_string(),
+                        t["count"].as_u64().unwrap_or_default(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let named = |tag: &str| {
+        entries
+            .iter()
+            .filter(|e| e.0 == tag)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        named("oneiriq:antumbra"),
+        vec![("oneiriq:antumbra".to_string(), "repo".to_string(), 2)],
+        "{all}"
+    );
+    assert_eq!(
+        named("rust:async"),
+        vec![("rust:async".to_string(), "topic".to_string(), 1)],
+        "a topic with a repository's shape is still a topic: {all}"
+    );
+    Ok(())
+}
+
+/// The Share page counts a memory with no tag under `none` and narrows to it,
+/// and a full row carries the tags the memory was given, which copying it
+/// takes along, and not the ones taken away.
+#[tokio::test]
+async fn sharing_counts_untagged_memories_and_carries_given_tags() -> anyhow::Result<()> {
+    let s = server().await?;
+    let now = Utc::now();
+    let bare = Memory::new(
+        "memory:bare",
+        "ws:test",
+        MemoryNetwork::World,
+        "x",
+        0.6,
+        now,
+    )
+    .by("user:test", "");
+    let given = Memory::new(
+        "memory:given",
+        "ws:test",
+        MemoryNetwork::World,
+        "y",
+        0.6,
+        now,
+    )
+    .by("user:test", "laptop")
+    .with_tags(vec!["hooks".into(), "-setup".into()]);
+    memory::upsert(&s.store, &bare).await?;
+    memory::upsert(&s.store, &given).await?;
+
+    let out = s
+        .call_tool("bring_candidates", serde_json::json!({ "full": true }))
+        .await?;
+    let facet = out["facets"]["tag"].as_array().cloned().unwrap_or_default();
+    anyhow::ensure!(
+        facet.contains(&serde_json::json!(["none", 1])),
+        "an untagged memory is counted under none: {out}"
+    );
+    let rows = out["memories"].as_array().cloned().unwrap_or_default();
+    let Some(row) = rows.iter().find(|r| r["id"] == "memory:given") else {
+        anyhow::bail!("the given-tag memory is not a candidate: {out}");
+    };
+    assert_eq!(strings(&row["given_tags"]), vec!["hooks"], "{row}");
+
+    let untagged = s
+        .call_tool(
+            "bring_candidates",
+            serde_json::json!({ "filter": { "tag": "none" } }),
+        )
+        .await?;
+    assert_eq!(
+        ids(&untagged),
+        vec!["memory:bare".to_string()],
+        "{untagged}"
+    );
+    Ok(())
+}
+
+/// A record whose last change is a clock is not tagged, and the refusal
+/// leaves the clock where it was.
+#[tokio::test]
+async fn a_dependency_record_keeps_its_clock() -> anyhow::Result<()> {
+    let s = server().await?;
+    let claim = antumbra_core::depgraph::Claim::new(
+        "github.com/o/a",
+        "github.com/o/b",
+        antumbra_core::depgraph::Source::Declared,
+        "",
+    );
+    let edge = Memory::new(
+        "memory:edge",
+        "ws:test",
+        MemoryNetwork::World,
+        claim.content(),
+        0.6,
+        Utc::now() - chrono::Duration::days(90),
+    )
+    .with_evidence(claim.evidence(None));
+    memory::upsert(&s.store, &edge).await?;
+    let Err(e) = s
+        .call_tool(
+            "tag_memory",
+            serde_json::json!({ "memory_id": "memory:edge", "add": ["infra"] }),
+        )
+        .await
+    else {
+        anyhow::bail!("a dependency record was tagged");
+    };
+    assert!(e.message.contains("record"), "{}", e.message);
+    let Some(after) = memory::get(&s.store, &s.tenant, &MemoryId::new("memory:edge")).await? else {
+        anyhow::bail!("the record is gone");
+    };
+    assert_eq!(after.updated_at, edge.updated_at, "its clock did not move");
+    assert!(after.tags.is_empty());
+    Ok(())
+}

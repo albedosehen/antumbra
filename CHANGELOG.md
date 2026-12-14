@@ -38,7 +38,7 @@ Antumbra moves to SurrealDB 4.0.2, the first SurrealDB 4 release that enforces a
 ### Known limits
 
 - **SurrealDB's conversion of a 3.x store is experimental**, in its own words, and one-way: keep the copy you take before it.
-- **SurrealDB 4.1.0 (out 2026-12-08) is not taken.** Every SurrealDB crate is held at the 4.0.2 that was tested.
+- **SurrealDB 4.1.0 (out 2026-12-08) is not taken.** The lockfiles hold every SurrealDB crate at the 4.0.2 that was tested, and the release's builds and images are made from them. The manifests ask for 4.0.2 or later, so a `cargo update` moves to 4.1, which has not been tested.
 - **About one memory in four gets no kind**, measured on a store of 9,372; a wrong kind is taken away in the dashboard, and stays away.
 - **Nothing is encrypted yet**: `antumbra-crypto` is the keyring and file format, which the store does not use so far.
 - 0.5.3's other limits stand: signing in by email on a hosted control plane has run in tests only, training needs an NVIDIA GPU, and there is no import to go with the export.

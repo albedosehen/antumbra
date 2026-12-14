@@ -107,7 +107,10 @@ impl McpServer {
             .await
             .map_err(err)?;
         let mut memories = 0usize;
-        let mut counts: HashMap<(Facet, String), usize> = HashMap::new();
+        // One entry for each name, filed where a memory's anchor or host puts
+        // it: a name that one memory is anchored to and another was given by
+        // hand is one tag, a repository, and not a repository and a topic.
+        let mut counts: HashMap<String, (Facet, bool, usize)> = HashMap::new();
         for m in rows
             .iter()
             .filter(|m| network.is_none_or(|n| m.network == n))
@@ -119,16 +122,21 @@ impl McpServer {
             }
             memories += 1;
             for tag in carried {
-                if facet.is_none_or(|f| f == tag.facet) {
-                    *counts.entry((tag.facet, tag.name)).or_default() += 1;
+                let entry = counts
+                    .entry(tag.name)
+                    .or_insert((tag.facet, tag.derived, 0));
+                if tag.derived && !entry.1 {
+                    (entry.0, entry.1) = (tag.facet, true);
                 }
+                entry.2 += 1;
             }
         }
         let mut listed: Vec<TagCount> = counts
             .into_iter()
-            .map(|((facet, tag), count)| TagCount {
+            .filter(|(_, (filed, _, _))| facet.is_none_or(|f| f == *filed))
+            .map(|(tag, (filed, _, count))| TagCount {
                 tag,
-                facet: facet.as_str().to_string(),
+                facet: filed.as_str().to_string(),
                 count,
             })
             .collect();
@@ -156,44 +164,72 @@ impl McpServer {
         Parameters(p): Parameters<TagMemoryParams>,
     ) -> Result<Json<TaggedOut>, ErrorData> {
         let id = MemoryId::new(p.memory_id.trim());
-        let Some(m) = memory::get(&self.store, &self.tenant, &id)
-            .await
-            .map_err(err)?
-        else {
-            return Err(ErrorData::invalid_params(
+        let absent = || {
+            ErrorData::invalid_params(
                 format!("no memory `{}` in this workspace", id.as_str()),
                 None,
-            ));
+            )
         };
-        let stored = tags::edit(
-            &m,
-            p.add.as_deref().unwrap_or_default(),
-            p.remove.as_deref().unwrap_or_default(),
-        )
-        .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
-        // Nothing changes: nothing is written, and the memory keeps its place
-        // among the most recently updated.
-        if stored == m.tags {
-            return Ok(Json(TaggedOut {
+        let tagged = |m: &Memory| {
+            Json(TaggedOut {
                 id: id.as_str().to_string(),
-                tags: tags::names(&m),
-            }));
-        }
-        let Some(tagged) = memory::set_tags(&self.store, &self.tenant, &id, stored, Utc::now())
+                tags: tags::names(m),
+            })
+        };
+        let mut current = memory::get(&self.store, &self.tenant, &id)
             .await
             .map_err(err)?
-        else {
-            return Err(ErrorData::invalid_params(
-                format!(
-                    "could not tag `{}`: it is in a compartment you cannot write to",
-                    id.as_str()
-                ),
-                None,
-            ));
-        };
-        Ok(Json(TaggedOut {
-            id: id.as_str().to_string(),
-            tags: tags::names(&tagged),
-        }))
+            .ok_or_else(absent)?;
+        // The edit is made on the tags as they are; when another edit lands
+        // between reading them and writing, it is made again on what that
+        // left, so neither is lost.
+        for _ in 0..EDIT_TRIES {
+            let stored = tags::edit(
+                &current,
+                p.add.as_deref().unwrap_or_default(),
+                p.remove.as_deref().unwrap_or_default(),
+            )
+            .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
+            // Nothing changes: nothing is written, and the memory keeps its
+            // place among the most recently updated.
+            if stored == current.tags {
+                return Ok(tagged(&current));
+            }
+            let expected = current.tags.clone();
+            match memory::set_tags(
+                &self.store,
+                &self.tenant,
+                &id,
+                &expected,
+                stored,
+                Utc::now(),
+            )
+            .await
+            .map_err(err)?
+            {
+                memory::TagWrite::Written(written) => return Ok(tagged(&written)),
+                memory::TagWrite::Moved(now) => current = now,
+                memory::TagWrite::Refused => {
+                    return Err(ErrorData::invalid_params(
+                        format!(
+                            "could not tag `{}`: it is in a compartment you cannot write to",
+                            id.as_str()
+                        ),
+                        None,
+                    ))
+                }
+                memory::TagWrite::Absent => return Err(absent()),
+            }
+        }
+        Err(ErrorData::invalid_params(
+            format!(
+                "the tags of `{}` kept changing while this edit was made; make it again",
+                id.as_str()
+            ),
+            None,
+        ))
     }
 }
+
+/// How many times an edit is made again when another lands first.
+const EDIT_TRIES: usize = 3;

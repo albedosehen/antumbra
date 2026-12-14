@@ -172,6 +172,15 @@ fn copy(own: Call<'_>, team: Call<'_>, into: &str) -> anyhow::Result<Brought> {
                     arguments[field] = value.clone();
                 }
             }
+            // The tags it was given go with it; the ones read off it are read
+            // off the copy again where it lands.
+            if let Some(given) = memory
+                .get("given_tags")
+                .and_then(Value::as_array)
+                .filter(|tags| !tags.is_empty())
+            {
+                arguments["tags"] = Value::Array(given.clone());
+            }
             match team("store_memory", arguments) {
                 // Marked at once: a run that stops here has brought this one
                 // and will not bring it twice.
@@ -343,11 +352,17 @@ mod tests {
                 chosen: RefCell::new(
                     (0..n)
                         .map(|i| {
-                            json!({
+                            let mut m = json!({
                                 "id": format!("memory:{i}"), "content": format!("note {i}"), "network": "bank",
                                 "confidence": 0.8, "volatile": false,
                                 "provenance": { "repo": "github.com/acme/billing", "commit": "3f9c2ab" },
-                            })
+                                "tags": ["acme:billing", "hooks"],
+                            });
+                            // Every other one was given a tag of its own.
+                            if i % 2 == 0 {
+                                m["given_tags"] = json!(["hooks"]);
+                            }
+                            m
                         })
                         .collect(),
                 ),
@@ -468,6 +483,9 @@ mod tests {
         assert_eq!(first["content"], "note 0");
         assert_eq!(first["network"], "bank");
         assert_eq!(first["provenance"]["repo"], "github.com/acme/billing");
+        // The tags it was given go with it, and only those.
+        assert_eq!(first["tags"], json!(["hooks"]));
+        assert!(stored[1].get("tags").is_none(), "{}", stored[1]);
         assert_eq!(own.marked.borrow().len(), 57);
         assert!(own.chosen.borrow().is_empty());
 
