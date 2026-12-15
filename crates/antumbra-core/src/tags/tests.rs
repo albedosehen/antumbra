@@ -162,6 +162,44 @@ fn an_anchored_memory_is_tagged_with_its_repository_not_its_machine() -> anyhow:
 }
 
 #[test]
+fn a_memory_is_tagged_with_the_agent_it_was_written_through() -> anyhow::Result<()> {
+    // Anchored or not: where a memory applies does not depend on the agent.
+    let anchored = memory(MemoryNetwork::World, "The recall pool widens for scope.")
+        .by("user:a", "laptop")
+        .through(Some("codex-mcp-client"))
+        .with_evidence(vec![
+            GitProvenance::new("github.com/o/r", "0123abc").to_evidence()
+        ]);
+    let tags = of(&anchored);
+    let by: Vec<(Facet, &str)> = tags
+        .iter()
+        .filter(|t| t.facet != Facet::Kind)
+        .map(|t| (t.facet, t.name.as_str()))
+        .collect();
+    assert_eq!(by, vec![(Facet::Repo, "o:r"), (Facet::Agent, "codex")]);
+
+    let loose = memory(MemoryNetwork::World, "The NAS answers on port 5000.")
+        .by("user:a", "laptop")
+        .through(Some("antigravity"));
+    let tags = of(&loose);
+    assert!(tags
+        .iter()
+        .any(|t| t.facet == Facet::Agent && t.name == "antigravity" && t.derived));
+    assert!(has_all(&tags, &["laptop".into(), "antigravity".into()]));
+
+    // Taken away by a person, it stays away.
+    let taken = loose.clone().with_tags(vec!["-antigravity".into()]);
+    assert!(!of(&taken).iter().any(|t| t.facet == Facet::Agent));
+
+    // A memory written before writes were stamped with an agent has none.
+    let old = memory(MemoryNetwork::World, "The NAS answers on port 5000.").by("user:a", "laptop");
+    assert!(!of(&old).iter().any(|t| t.facet == Facet::Agent));
+    assert_eq!(agent_tag("Claude Code").as_deref(), Some("claude"));
+    assert_eq!(Facet::parse("Agent"), Some(Facet::Agent));
+    Ok(())
+}
+
+#[test]
 fn records_are_tagged_by_their_marks_alone() -> anyhow::Result<()> {
     let behavior = memory(
         MemoryNetwork::Opinion,

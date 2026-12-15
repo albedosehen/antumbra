@@ -437,6 +437,7 @@ async fn taught(
         &TenantId::new("ws:test"),
         &UserId::new("user:test"),
         "h",
+        None,
         id.clone(),
         &spec,
         status,

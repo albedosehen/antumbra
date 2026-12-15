@@ -48,6 +48,7 @@ impl McpServer {
         .with_embedding(embedding)
         .in_compartment(compartment)
         .by(self.user.clone(), from)
+        .through(self.agent())
         .with_evidence(vec![handoff::for_evidence(&for_host)])
         // A message, not something to consolidate into an expert.
         .volatile(true);
@@ -125,6 +126,7 @@ impl McpServer {
                     content_chars: view.content_chars,
                     truncated: view.truncated,
                     from_host: m.author_host.clone(),
+                    from_agent: m.author_agent.clone(),
                     for_host: state.for_host,
                     left_at: m.created_at.to_rfc3339(),
                     done_at: state.done.as_ref().map(|(at, _)| at.to_rfc3339()),

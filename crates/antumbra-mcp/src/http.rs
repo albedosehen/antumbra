@@ -1153,6 +1153,23 @@ pub(crate) fn caller_device(headers: &axum::http::HeaderMap) -> Option<String> {
     named
 }
 
+/// The header a client names the coding agent it carries in: the bridge's
+/// `--agent`, which `antumbra setup` writes into each agent's config.
+pub(crate) const AGENT_HEADER: &str = "x-antumbra-agent";
+
+/// The coding agent a request names ([`AGENT_HEADER`]), normalized
+/// ([`antumbra_core::agent::normalize`]), or `None` when it names none. Like
+/// the machine's name, it is provenance: a value that is not an agent's name
+/// is said on stderr and stamps nothing, and the call goes on.
+pub(crate) fn caller_agent(headers: &axum::http::HeaderMap) -> Option<String> {
+    let raw = headers.get(AGENT_HEADER)?;
+    let named = raw.to_str().ok().and_then(antumbra_core::agent::normalize);
+    if named.is_none() {
+        eprintln!("antumbra-mcp: ignored {AGENT_HEADER} {raw:?}: not an agent's name");
+    }
+    named
+}
+
 /// The header a connection asks for fewer tools in: `agent`, or tool names,
 /// as `--tools` reads them. An agent's connection sends it (setup's headers
 /// helper, the bridge), so a coding session is advertised what a session
@@ -1226,6 +1243,7 @@ async fn handle_call(State(state): State<Arc<HttpState>>, req: Request<Body>) ->
     // Read per request: the identity's server is shared by every machine that
     // holds its token.
     let device = caller_device(req.headers());
+    let agent = caller_agent(req.headers());
     let asked = caller_tools(req.headers());
 
     let body = match axum::body::to_bytes(req.into_body(), MAX_CALL_BODY).await {
@@ -1252,6 +1270,10 @@ async fn handle_call(State(state): State<Arc<HttpState>>, req: Request<Body>) ->
     };
     let mcp = match device {
         Some(device) => mcp.called_from(device),
+        None => mcp,
+    };
+    let mcp = match agent {
+        Some(agent) => mcp.called_through(agent),
         None => mcp,
     };
     let mcp = match asked {

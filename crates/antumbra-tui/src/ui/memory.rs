@@ -233,7 +233,15 @@ fn detail(f: &mut Frame, app: &App, area: Rect) {
     }
     if let Some(author) = &m.author {
         let host = m.author_host.as_deref().unwrap_or("-");
-        lines.push(kv(&t, "author", &format!("{} · {host}", author.as_str())));
+        let by = match m.author_agent.as_deref() {
+            Some(agent) => format!(
+                "{} · {host} · {}",
+                author.as_str(),
+                antumbra_core::agent::title(agent)
+            ),
+            None => format!("{} · {host}", author.as_str()),
+        };
+        lines.push(kv(&t, "author", &by));
     }
     if let Some(anchor) = anchor_lines(&t, &m.evidence, app, w) {
         lines.extend(anchor);

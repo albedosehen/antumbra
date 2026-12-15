@@ -288,6 +288,7 @@ impl McpServer {
             &self.tenant,
             &self.user,
             &self.device(),
+            self.agent(),
             MemoryId::new(next_id("memory")),
             &spec,
             status,

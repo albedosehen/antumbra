@@ -154,6 +154,12 @@ pub struct Memory {
     /// written from (so a recall can say who learned this, and where).
     pub author: Option<UserId>,
     pub author_host: Option<String>,
+    /// Provenance: the coding agent it was written through (`claude`,
+    /// `codex`, `antigravity`, ...), as [`crate::agent::normalize`] names
+    /// it. `None` where the caller named none, and on every memory written
+    /// before writes were stamped with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_agent: Option<String>,
     /// Committed vs a planned/announced intent (cross-agent awareness).
     pub status: MemoryStatus,
     /// The tags its writer or a person gave it, and the derived tags a person
@@ -196,6 +202,7 @@ impl Memory {
             compartment: None,
             author: None,
             author_host: None,
+            author_agent: None,
             status: MemoryStatus::Committed,
             tags: Vec::new(),
             created_at: now,
@@ -219,6 +226,14 @@ impl Memory {
     pub fn by(mut self, author: impl Into<UserId>, host: impl Into<String>) -> Self {
         self.author = Some(author.into());
         self.author_host = Some(host.into());
+        self
+    }
+
+    /// Stamp the coding agent it was written through, when the caller named
+    /// one. A name that is not one ([`crate::agent::normalize`]) stamps
+    /// nothing.
+    pub fn through(mut self, agent: Option<&str>) -> Self {
+        self.author_agent = agent.and_then(crate::agent::normalize);
         self
     }
 
@@ -319,6 +334,7 @@ mod tests {
             .with_embedding(vec![0.1, 0.2])
             .in_compartment("comp:1")
             .by("user:a", "host-1")
+            .through(Some("Claude Code"))
             .with_evidence(vec!["src".into()])
             .volatile(true)
             .planned();
@@ -330,6 +346,7 @@ mod tests {
         );
         assert_eq!(m.author.as_ref().context("an author")?.as_str(), "user:a");
         assert_eq!(m.author_host.as_deref(), Some("host-1"));
+        assert_eq!(m.author_agent.as_deref(), Some("claude"));
         assert_eq!(m.evidence, vec!["src".to_string()]);
         assert!(m.volatile);
         assert_eq!(m.status, MemoryStatus::Planned);

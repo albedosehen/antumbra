@@ -155,6 +155,11 @@ impl JsonPost for UreqJson {
 /// that machine writes. The hooks send it from `ANTUMBRA_HOST_ID`.
 pub const DEVICE_HEADER: &str = "X-Antumbra-Host";
 
+/// The header a client names the coding agent it carries in (`claude`,
+/// `codex`, `antigravity`, ...), which the server stamps on what that agent
+/// writes. `antumbra mcp bridge` sends it from its `--agent`.
+pub const AGENT_HEADER: &str = "X-Antumbra-Agent";
+
 /// This machine's operating system as a person would name it: `macOS 15.6`,
 /// `Windows 11 Pro`, `Ubuntu 24.04.1 LTS`. `None` when it could not be told.
 /// Found once a process.

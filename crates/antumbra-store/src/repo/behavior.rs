@@ -48,7 +48,8 @@ pub async fn compartment_of(
     Ok(id)
 }
 
-/// Store a behavior as `id`, authored by `user` on `host`, with its content's
+/// Store a behavior as `id`, authored by `user` on `host` through `agent`
+/// (the coding agent that heard the rule, when one was named), with its content's
 /// `embedding`. A behavior is volatile: it trains through its tasks and check
 /// (`antumbra behave`), never through write-time consolidation, which would
 /// teach it to echo itself. When `supersedes` names one of the user's
@@ -61,6 +62,7 @@ pub async fn record(
     tenant: &TenantId,
     user: &UserId,
     host: &str,
+    agent: Option<&str>,
     id: MemoryId,
     spec: &Spec,
     status: Status,
@@ -96,6 +98,7 @@ pub async fn record(
     .with_embedding(embedding)
     .in_compartment(compartment)
     .by(user.clone(), host.to_string())
+    .through(agent)
     .with_evidence(evidence)
     .volatile(true);
     memory::upsert(store, &m).await?;

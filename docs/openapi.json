@@ -323,6 +323,12 @@
               "null"
             ]
           },
+          "author_agent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "author_host": {
             "type": [
               "string",

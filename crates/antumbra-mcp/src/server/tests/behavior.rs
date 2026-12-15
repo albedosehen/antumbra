@@ -205,6 +205,7 @@ async fn three_examples_are_refused_and_one_stored_with_three_says_why_it_is_not
         &TenantId::new("ws:test"),
         &UserId::new("user:lily"),
         "windows",
+        None,
         MemoryId::new("memory:legacy"),
         &legacy,
         antumbra_core::behavior::Status::Accepted,

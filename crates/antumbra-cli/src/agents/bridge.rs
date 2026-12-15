@@ -47,7 +47,7 @@ use base64::Engine;
 use clap::Args;
 use serde_json::{json, Value};
 
-use antumbra_http::DEVICE_HEADER;
+use antumbra_http::{AGENT_HEADER, DEVICE_HEADER};
 
 use super::Reach;
 
@@ -507,6 +507,9 @@ pub struct HttpEndpoint {
     reach: Reach,
     /// What the requests say they come from.
     client: String,
+    /// The agent the requests are made for, which the server stamps on what
+    /// it writes ([`AGENT_HEADER`]).
+    by: Option<String>,
 }
 
 impl HttpEndpoint {
@@ -515,7 +518,8 @@ impl HttpEndpoint {
         // A tool call that asks an expert can run for minutes, and its answer
         // is one stream held open for that long.
         let patience = antumbra_http::patience("ANTUMBRA_BRIDGE_PATIENCE_SECS", 600);
-        let client = match by.map(str::trim).filter(|b| !b.is_empty()) {
+        let by = by.map(str::trim).filter(|b| !b.is_empty());
+        let client = match by {
             Some(by) => format!("antumbra-bridge/{} ({by})", env!("CARGO_PKG_VERSION")),
             None => format!("antumbra-bridge/{}", env!("CARGO_PKG_VERSION")),
         };
@@ -523,6 +527,9 @@ impl HttpEndpoint {
             agent: antumbra_http::agent(patience),
             reach,
             client,
+            // Normalized here as the server would: a name that is not one is
+            // not sent, so it can never make a request fail.
+            by: by.and_then(antumbra_core::agent::normalize),
         }
     }
 }
@@ -558,6 +565,9 @@ impl Endpoint for HttpEndpoint {
         }
         if let Some(host) = &self.reach.host {
             request = request.header(DEVICE_HEADER, host);
+        }
+        if let Some(by) = &self.by {
+            request = request.header(AGENT_HEADER, by);
         }
         // An agent is advertised what a session needs, unless told otherwise.
         if let Some(tools) = antumbra_http::agent_tools() {
