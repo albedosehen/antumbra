@@ -14,6 +14,7 @@
 const TAG_GROUPS = [
   ["repo", "Repositories"],
   ["device", "Machines"],
+  ["agent", "Agents"],
   ["kind", "Kinds"],
   ["topic", "Topics"],
 ];

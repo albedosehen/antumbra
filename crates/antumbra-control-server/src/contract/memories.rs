@@ -53,6 +53,7 @@ pub(super) fn resource() -> Resource {
                 FieldExposure::column("compartment"),
                 FieldExposure::column("author"),
                 FieldExposure::column("author_host"),
+                FieldExposure::column("author_agent"),
                 FieldExposure::column("created_at"),
                 FieldExposure::column("updated_at"),
                 // The embedding stays off the wire: 384 floats of recall
@@ -80,6 +81,7 @@ pub(super) fn columns() -> Vec<FieldDefinition> {
         built(string_field("compartment").nullable(true)),
         built(string_field("author").nullable(true)),
         built(string_field("author_host").nullable(true)),
+        built(string_field("author_agent").nullable(true)),
         built(datetime_field("created_at")),
         built(datetime_field("updated_at")),
     ]

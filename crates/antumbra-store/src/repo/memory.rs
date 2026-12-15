@@ -64,6 +64,10 @@ pub(crate) struct MemoryRow {
     author: Option<String>,
     #[serde(default)]
     author_host: Option<String>,
+    // Absent on a memory no agent was named for, and on every memory written
+    // before writes were stamped with one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    author_agent: Option<String>,
     #[serde(default)]
     status: MemoryStatus,
     // Absent on a memory with none (every memory written before tags were):
@@ -111,6 +115,7 @@ impl MemoryRow {
             compartment: m.compartment.as_ref().map(|c| c.as_str().to_string()),
             author: m.author.as_ref().map(|u| u.as_str().to_string()),
             author_host: m.author_host.clone(),
+            author_agent: m.author_agent.clone(),
             status: m.status,
             tags: m.tags.clone(),
             created_at: m.created_at.to_rfc3339(),
@@ -134,6 +139,7 @@ impl MemoryRow {
             compartment: self.compartment.map(CompartmentId::new),
             author: self.author.map(UserId::new),
             author_host: self.author_host,
+            author_agent: self.author_agent,
             status: self.status,
             tags: self.tags,
             created_at: parse_dt(&self.created_at)?,
@@ -331,6 +337,7 @@ pub(crate) fn without_embedding() -> Vec<String> {
         "compartment",
         "author",
         "author_host",
+        "author_agent",
         "status",
         "tags",
         "created_at",

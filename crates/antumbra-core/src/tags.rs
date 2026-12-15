@@ -10,6 +10,10 @@
 //!   for a memory with no anchor, the machine it was written on. A memory
 //!   about a repository is about it whichever machine wrote it down; a memory
 //!   about nothing in git is most often about the machine.
+//! - **What it was written through** ([`Facet::Agent`]): the coding agent
+//!   that called the tool (`claude`, `codex`, `antigravity`), on every
+//!   memory stamped with one ([`crate::agent`]). Where a memory applies does
+//!   not depend on it, so a memory anchored to a repository carries it too.
 //! - **What kind of note it is** ([`Facet::Kind`], [`Kind`]): a record's own
 //!   kind exactly (`handoff`, `behavior`, `dependency`, `housekeeping`), and
 //!   for prose up to two of `convention`, `decision`, `bug`, `release`,
@@ -86,6 +90,8 @@ pub enum Facet {
     Repo,
     /// The machine a memory with no anchor was written on.
     Device,
+    /// The coding agent a memory was written through.
+    Agent,
     /// What kind of note it is ([`Kind`]).
     Kind,
     /// What it is about, as its writer or a person tagged it.
@@ -94,12 +100,19 @@ pub enum Facet {
 
 impl Facet {
     /// Every group, in the order a page lays them out.
-    pub const ALL: [Facet; 4] = [Facet::Repo, Facet::Device, Facet::Kind, Facet::Topic];
+    pub const ALL: [Facet; 5] = [
+        Facet::Repo,
+        Facet::Device,
+        Facet::Agent,
+        Facet::Kind,
+        Facet::Topic,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Facet::Repo => "repo",
             Facet::Device => "device",
+            Facet::Agent => "agent",
             Facet::Kind => "kind",
             Facet::Topic => "topic",
         }
@@ -264,9 +277,15 @@ pub fn device_tag(host: &str) -> Option<String> {
         .and_then(|h| normalize(&h))
 }
 
+/// The tag a coding agent is shown as: its name as memories are stamped
+/// with it ([`crate::agent::normalize`]).
+pub fn agent_tag(agent: &str) -> Option<String> {
+    crate::agent::normalize(agent).and_then(|a| normalize(&a))
+}
+
 /// The group a STORED tag belongs to, read from the tag alone: a kind's name
-/// is a kind, and anything else is a topic. A repository and a machine are
-/// only ever derived tags, read off an anchor and a host: a topic such as
+/// is a kind, and anything else is a topic. A repository, a machine and an
+/// agent are only ever derived tags, read off an anchor and a host: a topic such as
 /// `rust:async` has the shape of `org:name` and is no repository.
 pub fn facet_of_stored(name: &str) -> Facet {
     if Kind::parse(name).is_some() {
@@ -681,7 +700,8 @@ pub fn kinds(m: &Memory) -> Vec<Kind> {
     out
 }
 
-/// The tags read off `m`: where it applies, then what kind of note it is.
+/// The tags read off `m`: where it applies, what it was written through,
+/// then what kind of note it is.
 pub fn derived(m: &Memory) -> Vec<Tag> {
     let mut tags = Vec::new();
     // An anchored memory applies to its repository whichever machine wrote
@@ -699,6 +719,9 @@ pub fn derived(m: &Memory) -> Vec<Tag> {
             }
         }
     }
+    if let Some(agent) = m.author_agent.as_deref().and_then(agent_tag) {
+        tags.push(Tag::derived(Facet::Agent, agent));
+    }
     tags.extend(
         kinds(m)
             .into_iter()
@@ -708,7 +731,7 @@ pub fn derived(m: &Memory) -> Vec<Tag> {
 }
 
 /// Every tag `m` carries: those read off it that nobody took away, then its
-/// stored ones, grouped by [`Facet`] (repository, machine, kind, topic) and
+/// stored ones, grouped by [`Facet`] (repository, machine, agent, kind, topic) and
 /// otherwise in the order they came.
 pub fn of(m: &Memory) -> Vec<Tag> {
     let taken: BTreeSet<&str> = m.tags.iter().filter_map(|t| t.strip_prefix(NOT)).collect();
