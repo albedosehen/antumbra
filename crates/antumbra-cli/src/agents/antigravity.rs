@@ -124,7 +124,7 @@ pub fn connect(ground: &Ground<'_>, report: &dyn Report) -> anyhow::Result<()> {
         report,
     )?;
     report.info(
-        "Antigravity asks before an Antumbra tool runs unless its permissions allow it; `agy plugin list` shows the plugin.",
+        "Antigravity asks before an Antumbra tool runs unless its permissions allow `mcp(antumbra_antumbra/*)` (a plugin's server is named `<plugin>_<server>`); `agy plugin list` shows the plugin.",
     );
     Ok(())
 }

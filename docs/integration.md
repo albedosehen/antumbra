@@ -283,7 +283,7 @@ What goose does read on every turn is a file its config names, `GOOSE_MOIM_MESSA
 - `PreInvocation` runs before every call of the model, not once a prompt: after each round of tool calls as well. The hook recalls for the prompt at the first call of a turn and answers nothing at the others.
 - What is recalled reaches the model as an injected system message, which stays in the conversation for its later turns, as Claude Code's added context does.
 - Antigravity hands the turn's-end hook the conversation's transcript and not the last answer, so the hook reads the answer from the transcript's last `PLANNER_RESPONSE`. The reminder to store keeps the turn going once; a turn the user cancelled, or that ended on an error or a limit, is given none.
-- Whether an Antumbra tool runs without asking is Antigravity's permissions to decide, and setup leaves them as they are.
+- Whether an Antumbra tool runs without asking is Antigravity's permissions to decide, and setup leaves them as they are. A plugin's server is named `<plugin>_<server>`, so the rule that allows Antumbra's tools is `mcp(antumbra_antumbra/*)`: under `permissions.allow` in Antigravity's settings, or for one run with `agy -p ... --settings '{"permissions":{"allow":["mcp(antumbra_antumbra/*)"]}}'`. Run for one prompt, `agy -p` refuses a tool that would need asking.
 
 ### Agents started through Unity Gateway
 
