@@ -483,3 +483,154 @@ fn opencode_is_answered_through_its_plugin() -> anyhow::Result<()> {
     assert_eq!(answer(Agent::Opencode, Event::Stop, &Said::Nothing), None);
     Ok(())
 }
+
+/// What Antigravity hands each hook: its common fields, in camelCase, with
+/// the event's own beside them.
+fn antigravity(event: &str, more: Value) -> Value {
+    let mut input = json!({
+        "conversationId": "ec33ebf9-0cba-4100-8142-c61503f6c587",
+        "workspacePaths": ["/home/me/work"],
+        "transcriptPath": "/home/me/.gemini/antigravity-cli/brain/ec33ebf9/.system_generated/logs/transcript.jsonl",
+        "artifactDirectoryPath": "/home/me/.gemini/antigravity-cli/brain/ec33ebf9",
+        "modelName": "auto",
+        "lastUserInput": "Fix the failing unit test",
+        "hookEventName": event,
+        "cwd": "/home/me/work",
+    });
+    if let (Some(input), Some(more)) = (input.as_object_mut(), more.as_object()) {
+        input.extend(more.clone());
+    }
+    input
+}
+
+#[test]
+fn antigravity_is_heard_in_its_own_names() {
+    let prompt = heard(
+        Agent::Antigravity,
+        Event::Prompt,
+        &antigravity(
+            "PreInvocation",
+            json!({ "invocationNum": 0, "initialNumSteps": 4 }),
+        ),
+    );
+    assert_eq!(prompt["hook_event_name"], "UserPromptSubmit");
+    assert_eq!(prompt["session_id"], "ec33ebf9-0cba-4100-8142-c61503f6c587");
+    assert_eq!(prompt["prompt"], "Fix the failing unit test");
+    assert_eq!(prompt["cwd"], "/home/me/work");
+    assert!(prompt["transcript_path"]
+        .as_str()
+        .is_some_and(|p| p.ends_with("transcript.jsonl")));
+    // Its own fields are not passed on.
+    assert!(prompt.get("invocationNum").is_none());
+    assert!(prompt.get("modelName").is_none());
+
+    let stop = heard(
+        Agent::Antigravity,
+        Event::Stop,
+        &antigravity(
+            "Stop",
+            json!({ "terminationReason": "NO_TOOL_CALL", "continuationActive": true }),
+        ),
+    );
+    assert_eq!(stop["hook_event_name"], "Stop");
+    // A turn a Stop hook already kept going ends this time.
+    assert_eq!(stop["stop_hook_active"], true);
+}
+
+#[test]
+fn antigravity_is_answered_once_a_turn_and_not_after_a_cancel() {
+    let call = |n: u64| antigravity("PreInvocation", json!({ "invocationNum": n }));
+    // The first call of the model in a turn, and not the ones after tool calls.
+    assert!(answered(Agent::Antigravity, Event::Prompt, &call(0)));
+    assert!(!answered(Agent::Antigravity, Event::Prompt, &call(1)));
+    assert!(!answered(Agent::Antigravity, Event::Prompt, &call(7)));
+    // An input with no number is answered, as one that cannot say.
+    assert!(answered(Agent::Antigravity, Event::Prompt, &Value::Null));
+
+    let ended = |reason: &str| antigravity("Stop", json!({ "terminationReason": reason }));
+    assert!(answered(
+        Agent::Antigravity,
+        Event::Stop,
+        &ended("NO_TOOL_CALL")
+    ));
+    for reason in ["USER_CANCELED", "ERROR", "MAX_INVOCATIONS"] {
+        assert!(
+            !answered(Agent::Antigravity, Event::Stop, &ended(reason)),
+            "{reason}"
+        );
+    }
+    assert!(answered(
+        Agent::Antigravity,
+        Event::SessionStart,
+        &Value::Null
+    ));
+    // Every other agent's hook is answered whatever it carries.
+    assert!(answered(Agent::Gemini, Event::Prompt, &call(3)));
+    assert!(answered(Agent::Codex, Event::Stop, &ended("USER_CANCELED")));
+}
+
+#[test]
+fn antigravitys_last_answer_is_read_from_its_transcript() {
+    let transcript = [
+        r#"{"type":"USER_INPUT","content":"Fix the test."}"#,
+        r#"{"type":"PLANNER_RESPONSE","content":"Looking.","tool_calls":[{"name":"run_command","args":{}}]}"#,
+        r#"{"type":"PLANNER_RESPONSE","content":"The test passes now.","tool_calls":[]}"#,
+        r#"{"type":"PLANNER_RESPONSE","content":"   "}"#,
+        r#"{"type":"GENERIC","tool":"run_command","output":"ok"}"#,
+        "not json",
+    ]
+    .join("\n");
+    assert_eq!(
+        last_in_transcript(&transcript).as_deref(),
+        Some("The test passes now.")
+    );
+    assert_eq!(
+        last_in_transcript(r#"{"type":"USER_INPUT","content":"hi"}"#),
+        None
+    );
+    assert_eq!(last_in_transcript(""), None);
+}
+
+#[test]
+fn antigravity_is_answered_in_its_own_strict_shape() -> anyhow::Result<()> {
+    let context = Said::Context("Builds with bun.".into());
+    for event in [Event::SessionStart, Event::Prompt] {
+        let Some(out) = answer(Agent::Antigravity, event, &context) else {
+            anyhow::bail!("no answer for {event:?}");
+        };
+        let out: Value = serde_json::from_str(&out)?;
+        // Exactly this shape: Antigravity reads it strictly.
+        assert_eq!(
+            out,
+            json!({ "injectSteps": [{ "systemMessage": { "systemMessage": "Builds with bun." } }] })
+        );
+    }
+    let Some(out) = answer(
+        Agent::Antigravity,
+        Event::Stop,
+        &Said::Reminder("Store what you learned.".into()),
+    ) else {
+        anyhow::bail!("no answer for a turn's end");
+    };
+    let out: Value = serde_json::from_str(&out)?;
+    assert_eq!(
+        out,
+        json!({ "decision": "continue", "reason": "Store what you learned." })
+    );
+    // A reminder where no turn ends, context where one does, and nothing,
+    // all have no place to go.
+    assert_eq!(
+        answer(
+            Agent::Antigravity,
+            Event::Prompt,
+            &Said::Reminder("x".into())
+        ),
+        None
+    );
+    assert_eq!(answer(Agent::Antigravity, Event::Stop, &context), None);
+    assert_eq!(
+        answer(Agent::Antigravity, Event::SessionStart, &Said::Nothing),
+        None
+    );
+    Ok(())
+}

@@ -13,7 +13,7 @@
 //! Antumbra writes there. Where an agent reads a directory or a file of
 //! Antumbra's own, that is all its module writes: connecting again replaces
 //! it whole, and nothing a person wrote is edited ([`gemini`], [`opencode`],
-//! [`goose`]'s plugin, [`copilot`]'s hooks). Where an agent reads only its
+//! [`goose`]'s plugin, [`antigravity`]'s plugin, [`copilot`]'s hooks). Where an agent reads only its
 //! user's files, its module adds to them as setup adds to Claude Code's
 //! settings: with the agent's own command, or as text, adding only, with a
 //! backup, and never twice ([`codex`], [`copilot`]'s servers, one line of
@@ -29,6 +29,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+pub mod antigravity;
 pub mod bridge;
 pub mod codex;
 pub mod copilot;
@@ -51,16 +52,19 @@ pub enum Agent {
     Goose,
     /// OpenCode, 1.x and 2.x.
     Opencode,
+    /// Antigravity, by its CLI (`agy`).
+    Antigravity,
 }
 
 impl Agent {
     /// Every agent, in the order setup connects them.
-    pub const ALL: [Agent; 5] = [
+    pub const ALL: [Agent; 6] = [
         Agent::Gemini,
         Agent::Codex,
         Agent::Copilot,
         Agent::Goose,
         Agent::Opencode,
+        Agent::Antigravity,
     ];
 
     /// The name it is chosen by (`--agent`), recorded under, and named to the
@@ -72,6 +76,7 @@ impl Agent {
             Agent::Copilot => "copilot",
             Agent::Goose => "goose",
             Agent::Opencode => "opencode",
+            Agent::Antigravity => "antigravity",
         }
     }
 
@@ -83,6 +88,7 @@ impl Agent {
             Agent::Copilot => "Copilot CLI",
             Agent::Goose => "goose",
             Agent::Opencode => "OpenCode",
+            Agent::Antigravity => "Antigravity",
         }
     }
 
@@ -94,6 +100,7 @@ impl Agent {
             Agent::Copilot => "copilot",
             Agent::Goose => "goose",
             Agent::Opencode => "opencode",
+            Agent::Antigravity => "agy",
         }
     }
 
@@ -326,6 +333,12 @@ fn own_config(agent: Agent, ground: &Ground<'_>) -> (PathBuf, &'static [&'static
             opencode::config_dir(ground),
             &["opencode.json", "opencode.jsonc"],
         ),
+        // Its settings, and the servers its user added; not the plugins
+        // directory, which setup makes.
+        Agent::Antigravity => (
+            antigravity::home(ground),
+            &["config.json", "mcp_config.json"],
+        ),
     }
 }
 
@@ -350,6 +363,7 @@ pub fn connect(agent: Agent, ground: &Ground<'_>, report: &dyn Report) -> anyhow
         Agent::Copilot => copilot::connect(ground, report),
         Agent::Goose => goose::connect(ground, report),
         Agent::Opencode => opencode::connect(ground, report),
+        Agent::Antigravity => antigravity::connect(ground, report),
     }
 }
 
@@ -361,6 +375,7 @@ pub fn check(agent: Agent, ground: &Ground<'_>) -> Vec<Finding> {
         Agent::Copilot => copilot::check(ground),
         Agent::Goose => goose::check(ground),
         Agent::Opencode => opencode::check(ground),
+        Agent::Antigravity => antigravity::check(ground),
     }
 }
 
@@ -535,7 +550,7 @@ pub(crate) mod tests {
             find: &nowhere,
         };
         // Each agent's config directory, and the config files of its own.
-        let own: [(Agent, PathBuf, &[&str]); 5] = [
+        let own: [(Agent, PathBuf, &[&str]); 6] = [
             (
                 Agent::Gemini,
                 home.path().join(".gemini"),
@@ -553,6 +568,11 @@ pub(crate) mod tests {
                 Agent::Opencode,
                 home.path().join(".config").join("opencode"),
                 &["opencode.json", "opencode.jsonc"],
+            ),
+            (
+                Agent::Antigravity,
+                home.path().join(".gemini").join("config"),
+                &["config.json", "mcp_config.json"],
             ),
         ];
         for (agent, dir, files) in own {
@@ -595,7 +615,13 @@ pub(crate) mod tests {
         };
         // goose is left out: setup adds its one line to goose's own
         // `config.yaml`, and makes the file where there is none.
-        for agent in [Agent::Gemini, Agent::Codex, Agent::Copilot, Agent::Opencode] {
+        for agent in [
+            Agent::Gemini,
+            Agent::Codex,
+            Agent::Copilot,
+            Agent::Opencode,
+            Agent::Antigravity,
+        ] {
             // Named with `--agent`, on a machine without it.
             connect(agent, &ground, &Told::default())?;
             let (dir, _) = own_config(agent, &ground);

@@ -849,6 +849,39 @@ fn with_goose_at(plugins: &Path, name: &str, server: Option<&str>) -> anyhow::Re
     Ok(true)
 }
 
+/// Register with Antigravity, whose plugins are in `plugins`: a plugin of
+/// the workspace's own, beside the one setup wrote, holding its server and
+/// nothing else. `Ok(false)` when setup has not connected Antigravity here.
+fn with_antigravity_at(plugins: &Path, name: &str, server: Option<&str>) -> anyhow::Result<bool> {
+    if !plugins.join(crate::agents::antigravity::PLUGIN).is_dir() {
+        return Ok(false);
+    }
+    let dir = plugins.join(name);
+    match server {
+        None => {
+            if dir.is_dir() {
+                std::fs::remove_dir_all(&dir)?;
+            }
+        }
+        Some(server) => {
+            let (command, args) = bridge_for(server, "antigravity")?;
+            write_whole(
+                &dir.join("plugin.json"),
+                &pretty(&json!({
+                    "name": name,
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "description": "A workspace this machine joined, through Antumbra. Written by `antumbra join --connect`; `antumbra join --disconnect` takes it out.",
+                })),
+            )?;
+            write_whole(
+                &dir.join("mcp_config.json"),
+                &pretty(&json!({ "mcpServers": { name: { "command": command, "args": args } } })),
+            )?;
+        }
+    }
+    Ok(true)
+}
+
 /// Register with OpenCode, whose config is in `config`: a plugin file of the
 /// workspace's own that registers its server the two ways OpenCode's two
 /// release lines take one, as setup's own plugin registers the machine's.
@@ -888,13 +921,13 @@ fn with_opencode_at(config: &Path, name: &str, server: Option<&str>) -> anyhow::
 
 /// Every agent told of a workspace's server, or asked to drop it, each with
 /// how it went: Claude Code and Codex by their own commands, Copilot CLI by
-/// an entry in its file, and Gemini CLI, goose and OpenCode by a bundle of
-/// the workspace's own beside the one setup wrote them.
+/// an entry in its file, and Gemini CLI, goose, OpenCode and Antigravity by
+/// a bundle of the workspace's own beside the one setup wrote them.
 fn every_agent(
     antumbra: &Path,
     name: &str,
     server: Option<&str>,
-) -> [(&'static str, anyhow::Result<bool>); 6] {
+) -> [(&'static str, anyhow::Result<bool>); 7] {
     // `antumbra` is `.antumbra` in the user's home.
     let home = antumbra.parent().unwrap_or(antumbra);
     let variable = |name: &str| std::env::var(name).ok();
@@ -926,6 +959,14 @@ fn every_agent(
         (
             "OpenCode",
             with_opencode_at(&crate::agents::opencode::config_dir(&ground), name, server),
+        ),
+        (
+            "Antigravity",
+            with_antigravity_at(
+                &crate::agents::antigravity::plugins_dir(&ground),
+                name,
+                server,
+            ),
         ),
     ]
 }
@@ -1688,12 +1729,12 @@ mod tests {
         Ok(())
     }
 
-    /// Gemini CLI, goose and OpenCode are each told by a bundle of the
-    /// workspace's own beside the one setup wrote: nothing is made where
+    /// Gemini CLI, goose, OpenCode and Antigravity are each told by a bundle
+    /// of the workspace's own beside the one setup wrote: nothing is made where
     /// setup has not connected the agent, setup's own bundle is untouched,
     /// and taking it out removes only the workspace's.
     #[test]
-    fn three_agents_are_told_by_a_bundle_of_the_workspaces_own() -> anyhow::Result<()> {
+    fn four_agents_are_told_by_a_bundle_of_the_workspaces_own() -> anyhow::Result<()> {
         let home = crate::agents::scratch::Scratch::new("join-bundles")?;
         let server = json!({ "type": "stdio", "command": "/bin/antumbra",
             "args": ["mcp", "bridge", "--agent", "claude", "--surface", "https://team.example", "--token-file", "/t", "--file-token-only"] })
@@ -1783,6 +1824,32 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(config.join("plugins").join("antumbra.js"))?,
             "// setup's own\n"
+        );
+
+        // Antigravity.
+        let plugins = home.path().join(".gemini").join("config").join("plugins");
+        assert!(!with_antigravity_at(&plugins, name, Some(&server))?);
+        assert!(!plugins.exists());
+        std::fs::create_dir_all(plugins.join("antumbra"))?;
+        std::fs::write(plugins.join("antumbra").join("plugin.json"), "{}")?;
+        assert!(with_antigravity_at(&plugins, name, Some(&server))?);
+        let plugin: Value = serde_json::from_str(&std::fs::read_to_string(
+            plugins.join(name).join("plugin.json"),
+        )?)?;
+        let servers: Value = serde_json::from_str(&std::fs::read_to_string(
+            plugins.join(name).join("mcp_config.json"),
+        )?)?;
+        assert_eq!(plugin["name"], name);
+        assert_eq!(servers["mcpServers"][name]["command"], "/bin/antumbra");
+        assert!(
+            expects(&servers["mcpServers"][name]["args"], "antigravity"),
+            "{servers}"
+        );
+        assert!(with_antigravity_at(&plugins, name, None)?);
+        assert!(!plugins.join(name).exists());
+        assert_eq!(
+            std::fs::read_to_string(plugins.join("antumbra").join("plugin.json"))?,
+            "{}"
         );
         Ok(())
     }

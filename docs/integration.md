@@ -217,9 +217,9 @@ It never fails the agent: whatever goes wrong is said on standard error, and not
 
 ### Which agents, and what setup writes for each
 
-`antumbra setup` connects Claude Code and every other agent it finds on the machine: one whose program is on the PATH, or whose config directory holds its own config file (Gemini CLI's `settings.json`, Codex's `config.toml`, Copilot CLI's `settings.json` or `config.json`, goose's `config.yaml`, OpenCode's `opencode.json` or `opencode.jsonc`). A config directory with none of those is what an agent that was removed leaves behind, and is not counted. Setup's last lines say which agents it connected because it found them. `--agent` names them instead (`--agent gemini`, `--agent claude,codex`, `--agent opencode`, `--agent all`; the names are `claude`, `gemini`, `codex`, `copilot`, `goose` and `opencode`), and `--no-claude` leaves Claude Code out.
+`antumbra setup` connects Claude Code and every other agent it finds on the machine: one whose program is on the PATH, or whose config directory holds its own config file (Gemini CLI's `settings.json`, Codex's `config.toml`, Copilot CLI's `settings.json` or `config.json`, goose's `config.yaml`, OpenCode's `opencode.json` or `opencode.jsonc`, Antigravity's `config.json` or `mcp_config.json` in `~/.gemini/config`). A config directory with none of those is what an agent that was removed leaves behind, and is not counted. Setup's last lines say which agents it connected because it found them. `--agent` names them instead (`--agent gemini`, `--agent claude,codex`, `--agent opencode`, `--agent all`; the names are `claude`, `gemini`, `codex`, `copilot`, `goose`, `opencode` and `antigravity`), and `--no-claude` leaves Claude Code out.
 
-Setup touches as little of a person's own files as each agent allows. Where an agent reads a directory of Antumbra's own, that is all setup writes: nothing the person wrote is edited, and connecting again replaces it (Gemini CLI, goose's plugin, and OpenCode's). Where an agent reads only its user's files, setup adds to them as it does for Claude Code: with the agent's own command, or as text, adding only, with a backup, and never twice (Codex, Copilot CLI's list of MCP servers, and one line of goose's config). Either way `antumbra setup check` reads back what was written.
+Setup touches as little of a person's own files as each agent allows. Where an agent reads a directory of Antumbra's own, that is all setup writes: nothing the person wrote is edited, and connecting again replaces it (Gemini CLI, goose's plugin, OpenCode's, and Antigravity's). Where an agent reads only its user's files, setup adds to them as it does for Claude Code: with the agent's own command, or as text, adding only, with a backup, and never twice (Codex, Copilot CLI's list of MCP servers, and one line of goose's config). Either way `antumbra setup check` reads back what was written.
 
 | Agent | What setup writes | Opens with memory | Recall for each prompt | Reminder to store |
 | --- | --- | --- | --- | --- |
@@ -229,6 +229,7 @@ Setup touches as little of a person's own files as each agent allows. Where an a
 | Copilot CLI | a hooks file, `~/.copilot/hooks/antumbra.json`; the bridge added to `~/.copilot/mcp-config.json` | yes | yes | yes |
 | goose | a plugin, `~/.agents/plugins/antumbra`: the bridge and three hooks; one line in goose's `config.yaml` | yes, through the file goose keeps in mind | yes, the same way | yes |
 | OpenCode (1.x and 2.x) | one plugin file, `~/.config/opencode/plugins/antumbra.js` | yes | yes | yes, while the session stays open |
+| Antigravity (`agy`) | a plugin, `~/.gemini/config/plugins/antumbra`: the bridge and three hooks | yes | yes | yes |
 
 **Gemini CLI.** The extension holds a manifest with the bridge as its MCP server and a `hooks/hooks.json` with `SessionStart`, `BeforeAgent` and `AfterAgent`. Gemini CLI lists it (`gemini extensions list`) and `gemini extensions uninstall antumbra` removes it. Two things are Gemini CLI's own to decide, and setup leaves them as they are:
 
@@ -276,6 +277,13 @@ What goose does read on every turn is a file its config names, `GOOSE_MOIM_MESSA
 - The reminder at a turn's end is sent to the session as a prompt, so it needs the session still there: in the terminal interface and against `opencode serve` it is. `opencode run` on 1.x exits as the turn ends, before it can be sent; the turn is still reported.
 - 2.x offers MCP tools to the model through its Code Mode by default, so the model calls Antumbra's as `tools.antumbra.recall_memories(...)` inside `execute`. That is OpenCode's own setting (`codemode`), and the tools are the same.
 - The plugin also runs for the short request OpenCode makes to title a session, which is told what the session is told.
+
+**Antigravity.** Antigravity's CLI, `agy`, reads its user's customizations from `~/.gemini/config` (on Windows, `%USERPROFILE%\.gemini\config`), and loads any directory under its `plugins/` that holds a `plugin.json`, with the MCP servers in its `mcp_config.json` and the hooks in its `hooks.json`. Antumbra is such a plugin, `~/.gemini/config/plugins/antumbra`: the bridge as its MCP server, and hooks on `SessionStart`, `PreInvocation` and `Stop`. Your own `mcp_config.json` and `hooks.json` there are not touched. `agy plugin list` shows the plugin with one MCP server and one hook, and `agy plugin disable antumbra` turns it off.
+
+- `PreInvocation` runs before every call of the model, not once a prompt: after each round of tool calls as well. The hook recalls for the prompt at the first call of a turn and answers nothing at the others.
+- What is recalled reaches the model as an injected system message, which stays in the conversation for its later turns, as Claude Code's added context does.
+- Antigravity hands the turn's-end hook the conversation's transcript and not the last answer, so the hook reads the answer from the transcript's last `PLANNER_RESPONSE`. The reminder to store keeps the turn going once; a turn the user cancelled, or that ended on an error or a limit, is given none.
+- Whether an Antumbra tool runs without asking is Antigravity's permissions to decide, and setup leaves them as they are.
 
 ### Agents started through Unity Gateway
 

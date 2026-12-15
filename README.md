@@ -2,7 +2,7 @@
   <img src="assets/banner.png" alt="Antumbra, a private agent substrate" width="100%">
 </p>
 
-Antumbra is a private memory and specialist substrate for the coding agent you already use. It plugs into Claude Code, Gemini CLI, Codex, GitHub Copilot CLI, goose and OpenCode over MCP, gives them one memory that carries across sessions, agents and machines, and trains the rules you teach it into small experts that it serves on your own hardware. Your agent stays the hands. Antumbra is what it knows about your work, and it runs where you run it.
+Antumbra is a private memory and specialist substrate for the coding agent you already use. It plugs into Claude Code, Gemini CLI, Codex, GitHub Copilot CLI, goose, OpenCode and Antigravity over MCP, gives them one memory that carries across sessions, agents and machines, and trains the rules you teach it into small experts that it serves on your own hardware. Your agent stays the hands. Antumbra is what it knows about your work, and it runs where you run it.
 
 ---
 
@@ -61,6 +61,7 @@ Start a new session in your agent. It opens with what Antumbra remembers, and wh
 | GitHub Copilot CLI | a hooks file, and the MCP bridge in its `mcp-config.json` |
 | goose | a plugin: the MCP bridge and three hooks, and the file goose keeps in mind |
 | OpenCode, 1.x and 2.x | one plugin file |
+| Antigravity (`agy`) | a plugin: the MCP bridge and three hooks |
 
 Setup connects every one of these it finds on the machine, and `--agent` names them instead. Each was run against the real tool. Where an agent reads a directory of Antumbra's own, that is all setup writes; where it reads only your files, setup adds to them with a backup and never twice. What it writes for each, and what each agent leaves to you, is in **[Using Antumbra](docs/integration.md#agents-other-than-claude-code)**.
 
