@@ -114,9 +114,9 @@ pub fn heard(agent: Agent, event: Event, input: &Value) -> Value {
     let mut out = Map::new();
     out.insert("hook_event_name".into(), json!(event.name()));
     let fields: [(&str, &[&str]); 7] = [
-        ("session_id", &["session_id", "sessionId"]),
+        ("session_id", &["session_id", "sessionId", "conversationId"]),
         ("cwd", &["cwd", "working_dir", "workingDir"]),
-        ("prompt", &["prompt", "message"]),
+        ("prompt", &["prompt", "message", "lastUserInput"]),
         (
             "last_assistant_message",
             &[
@@ -125,7 +125,10 @@ pub fn heard(agent: Agent, event: Event, input: &Value) -> Value {
                 "lastAssistantMessage",
             ],
         ),
-        ("stop_hook_active", &["stop_hook_active", "stopHookActive"]),
+        (
+            "stop_hook_active",
+            &["stop_hook_active", "stopHookActive", "continuationActive"],
+        ),
         ("transcript_path", &["transcript_path", "transcriptPath"]),
         ("prompt_id", &["prompt_id", "turn_id", "turnId"]),
     ];
@@ -179,6 +182,49 @@ fn tail(path: &Path) -> Option<String> {
 
 /// How much of a session's event log is read for its last answer.
 const TAIL: u64 = 512 * 1024;
+
+/// Whether `agent`'s hook for `event` is answered at all, from what it was
+/// handed. Antigravity runs its `PreInvocation` hook before every call of
+/// the model, numbering them from 0 within a turn: what is recalled for a
+/// prompt is recalled once, at the first. Its turn's end is answered only for
+/// a turn that ended because the model was done: a reminder after the user
+/// cancelled, or after an error or a limit, would set the agent going again
+/// against them.
+pub fn answered(agent: Agent, event: Event, input: &Value) -> bool {
+    if agent != Agent::Antigravity {
+        return true;
+    }
+    match event {
+        Event::Prompt => input
+            .get("invocationNum")
+            .and_then(Value::as_u64)
+            .is_none_or(|n| n == 0),
+        Event::Stop => input
+            .get("terminationReason")
+            .and_then(Value::as_str)
+            .is_none_or(|reason| reason.is_empty() || reason == "NO_TOOL_CALL"),
+        Event::SessionStart => true,
+    }
+}
+
+/// The last thing the assistant said, in the text of an Antigravity
+/// conversation's transcript (`transcript.jsonl`, one step a line): the
+/// content of its last `PLANNER_RESPONSE` that has any. Antigravity hands its
+/// turn's-end hook the transcript's path and not the answer. The transcript's
+/// shape is Antigravity's own and not promised, so anything that does not
+/// read as expected is no answer, and the turn goes unjudged.
+pub fn last_in_transcript(transcript: &str) -> Option<String> {
+    transcript.lines().rev().find_map(|line| {
+        let step: Value = serde_json::from_str(line).ok()?;
+        if step.get("type").and_then(Value::as_str) != Some("PLANNER_RESPONSE") {
+            return None;
+        }
+        step.get("content")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .filter(|text| !text.trim().is_empty())
+    })
+}
 
 /// What a script said, whichever of its ways it said it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -263,11 +309,27 @@ pub fn answer(agent: Agent, event: Event, what: &Said) -> Option<String> {
             json!({ "context": text })
         }
         (Agent::Opencode, Event::Stop, Said::Reminder(text)) => json!({ "reminder": text }),
+        // Antigravity: context as a system message to inject, and a turn's end
+        // continued with the reminder. Its output is read strictly: a key it
+        // does not know makes the whole answer void.
+        (Agent::Antigravity, Event::SessionStart | Event::Prompt, Said::Context(text)) => json!({
+            "injectSteps": [{ "systemMessage": { "systemMessage": text } }]
+        }),
+        (Agent::Antigravity, Event::Stop, Said::Reminder(text)) => {
+            json!({ "decision": "continue", "reason": text })
+        }
         // A reminder where a turn is not ending, or context where one is,
         // has no place to go.
-        (Agent::Gemini | Agent::Codex | Agent::Copilot | Agent::Goose | Agent::Opencode, _, _) => {
-            return None
-        }
+        (
+            Agent::Gemini
+            | Agent::Codex
+            | Agent::Copilot
+            | Agent::Goose
+            | Agent::Opencode
+            | Agent::Antigravity,
+            _,
+            _,
+        ) => return None,
     };
     Some(out.to_string())
 }
@@ -374,7 +436,7 @@ fn context_limit(agent: Agent) -> Option<u32> {
         Agent::Codex => Some(7_000),
         // goose is handed the bootstrap again with every turn.
         Agent::Goose => Some(4_000),
-        Agent::Gemini | Agent::Copilot | Agent::Opencode => None,
+        Agent::Gemini | Agent::Copilot | Agent::Opencode | Agent::Antigravity => None,
     }
 }
 
@@ -418,17 +480,25 @@ fn serve(args: &HookArgs) -> anyhow::Result<Option<String>> {
     let mut raw = Vec::new();
     std::io::stdin().take(MOST).read_to_end(&mut raw)?;
     let input: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+    if !answered(args.agent, args.event, &input) {
+        return Ok(None);
+    }
     let mut heard = heard(args.agent, args.event, &input);
-    // Copilot CLI names its event log where the others give the answer.
-    if args.agent == Agent::Copilot
-        && args.event == Event::Stop
-        && heard.get("last_assistant_message").is_none()
+    // Copilot CLI names its event log, and Antigravity its transcript, where
+    // the others give the answer.
+    let reader: Option<fn(&str) -> Option<String>> = match args.agent {
+        Agent::Copilot => Some(last_in_events),
+        Agent::Antigravity => Some(last_in_transcript),
+        _ => None,
+    };
+    if let Some(reader) = reader
+        .filter(|_| args.event == Event::Stop && heard.get("last_assistant_message").is_none())
     {
         let said = heard
             .get("transcript_path")
             .and_then(Value::as_str)
             .and_then(|path| tail(Path::new(path)))
-            .and_then(|events| last_in_events(&events));
+            .and_then(|text| reader(&text));
         if let (Some(said), Some(heard)) = (said, heard.as_object_mut()) {
             heard.insert("last_assistant_message".into(), Value::String(said));
         }
