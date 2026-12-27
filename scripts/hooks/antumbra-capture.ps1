@@ -142,7 +142,10 @@ if ($transcript -and (Test-Path -LiteralPath $transcript)) {
             [void]$stream.Seek($mark, 'Begin')
             $reader = New-Object System.IO.StreamReader($stream)
             # A tool call's own name, not one quoted inside a result.
-            $saved = $reader.ReadToEnd() -match '"name"\s*:\s*"[^"]*(store_memory|record_behavior)"'
+            # Antigravity calls every MCP tool through one of its own, and
+            # names the tool in that one's arguments, as JSON inside JSON.
+            $saved = $reader.ReadToEnd() -match ('"name"\s*:\s*"[^"]*(store_memory|record_behavior)"' +
+                '|"ToolName"\s*:\s*"(\\")?(store_memory|record_behavior)(\\")?"')
         } finally { $stream.Dispose() }
     } catch { }
 }

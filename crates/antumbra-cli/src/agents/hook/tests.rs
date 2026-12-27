@@ -589,6 +589,26 @@ fn antigravitys_last_answer_is_read_from_its_transcript() {
         None
     );
     assert_eq!(last_in_transcript(""), None);
+    // A turn with nothing said has no answer, and not the turn's before it.
+    let silent = [
+        transcript.as_str(),
+        r#"{"type":"USER_INPUT","content":"Now deploy it."}"#,
+        r#"{"type":"PLANNER_RESPONSE","content":""}"#,
+    ]
+    .join("\n");
+    assert_eq!(last_in_transcript(&silent), None);
+}
+
+#[test]
+fn a_stop_that_is_not_answered_only_clears_the_reminder_before_it() {
+    let ended = antigravity("Stop", json!({ "terminationReason": "USER_CANCELED" }));
+    let mut heard = heard(Agent::Antigravity, Event::Stop, &ended);
+    heard["last_assistant_message"] = json!("Half done.");
+    let told = unanswered(heard);
+    assert_eq!(told["hook_event_name"], "Stop");
+    assert_eq!(told["stop_hook_active"], true);
+    assert!(told["session_id"].is_string(), "{told}");
+    assert!(told.get("last_assistant_message").is_none(), "{told}");
 }
 
 #[test]

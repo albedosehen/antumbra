@@ -21,7 +21,7 @@
 //!   the hook answers only the first of a turn's calls. A timeout here is in
 //!   seconds, as Claude Code's is.
 //!
-//! Antigravity runs a hook's command with `sh -c`, or `cmd /c` on Windows,
+//! Antigravity runs a hook's command with `sh -c`, or `cmd /s /c` on Windows,
 //! in the plugin's directory; the agent's own working directory comes in the
 //! hook's input. A quoted path to `antumbra` reads the same to both shells.
 //!
@@ -64,6 +64,13 @@ const HOOKS: [(&str, Event, u32); 3] = [
     ("Stop", Event::Stop, 15),
 ];
 
+/// The shell Antigravity runs a hook's command in.
+const SHELL: Shell = if cfg!(windows) {
+    Shell::Cmd
+} else {
+    Shell::Posix
+};
+
 /// The plugin's files, for an `antumbra` run as `ground` says.
 pub fn files(ground: &Ground<'_>) -> Vec<Kept> {
     let manifest = json!({
@@ -84,7 +91,7 @@ pub fn files(ground: &Ground<'_>) -> Vec<Kept> {
     for (theirs, event, timeout) in HOOKS {
         let command = format!(
             "{} hook {} {}",
-            ground.antumbra.line(Shell::Posix),
+            ground.antumbra.line(SHELL),
             Agent::Antigravity.name(),
             event.word()
         );
@@ -225,7 +232,7 @@ mod tests {
             at.display().to_string()
         );
         let hooks: Value = serde_json::from_str(&file(&files, "hooks.json")?.text)?;
-        // A command line, quoted, the same for `sh -c` and `cmd /c`.
+        // A command line, quoted, the same for `sh -c` and `cmd /s /c`.
         assert_eq!(
             hooks["antumbra"]["Stop"][0]["command"],
             format!("\"{}\" hook antigravity stop", at.display())

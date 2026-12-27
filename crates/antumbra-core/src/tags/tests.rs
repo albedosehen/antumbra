@@ -176,7 +176,7 @@ fn a_memory_is_tagged_with_the_agent_it_was_written_through() -> anyhow::Result<
         .filter(|t| t.facet != Facet::Kind)
         .map(|t| (t.facet, t.name.as_str()))
         .collect();
-    assert_eq!(by, vec![(Facet::Repo, "o:r"), (Facet::Agent, "codex")]);
+    assert_eq!(by, vec![(Facet::Repo, "o:r"), (Facet::Agent, "via:codex")]);
 
     let loose = memory(MemoryNetwork::World, "The NAS answers on port 5000.")
         .by("user:a", "laptop")
@@ -184,17 +184,31 @@ fn a_memory_is_tagged_with_the_agent_it_was_written_through() -> anyhow::Result<
     let tags = of(&loose);
     assert!(tags
         .iter()
-        .any(|t| t.facet == Facet::Agent && t.name == "antigravity" && t.derived));
-    assert!(has_all(&tags, &["laptop".into(), "antigravity".into()]));
+        .any(|t| t.facet == Facet::Agent && t.name == "via:antigravity" && t.derived));
+    assert!(has_all(&tags, &["laptop".into(), "via:antigravity".into()]));
 
     // Taken away by a person, it stays away.
-    let taken = loose.clone().with_tags(vec!["-antigravity".into()]);
+    let taken = loose.clone().with_tags(vec!["-via:antigravity".into()]);
     assert!(!of(&taken).iter().any(|t| t.facet == Facet::Agent));
 
     // A memory written before writes were stamped with an agent has none.
     let old = memory(MemoryNetwork::World, "The NAS answers on port 5000.").by("user:a", "laptop");
     assert!(!of(&old).iter().any(|t| t.facet == Facet::Agent));
-    assert_eq!(agent_tag("Claude Code").as_deref(), Some("claude"));
+    assert_eq!(agent_tag("Claude Code").as_deref(), Some("via:claude"));
+
+    // The agent's bare name is a topic: a writer's own is kept, and finds
+    // what is about the agent and not all it wrote.
+    let wrote = memory(MemoryNetwork::World, "Hooks time out after ten seconds.")
+        .by("user:a", "laptop")
+        .through(Some("claude-code"));
+    assert!(!has_all(&of(&wrote), &["claude".into()]));
+    let topics = for_new(&wrote, &["claude".into(), "via:claude".into()]);
+    assert_eq!(topics, vec!["claude".to_string()]);
+    let about = wrote.with_tags(topics);
+    assert!(has_all(
+        &of(&about),
+        &["claude".into(), "via:claude".into()]
+    ));
     assert_eq!(Facet::parse("Agent"), Some(Facet::Agent));
     Ok(())
 }

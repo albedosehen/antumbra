@@ -114,11 +114,23 @@ impl Agent {
 
 /// The shell an agent runs a hook's command in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// PowerShell is that shell's name.
+#[allow(clippy::enum_variant_names)]
 pub enum Shell {
     /// `sh -c`, `bash -c`.
     Posix,
     /// `powershell -Command`, `pwsh -Command`.
     PowerShell,
+    /// `cmd /s /c "..."`: `/s` takes off the quotes around the whole line and
+    /// leaves the line's own, so a quoted path is read whole, an `&` in it too.
+    Cmd,
+}
+
+/// Whether `path` reads as one word, unquoted, to `cmd` and to PowerShell
+/// alike.
+fn bare(path: &str) -> bool {
+    path.chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, '\\' | ':' | '.' | '_' | '-'))
 }
 
 /// How something outside this process runs `antumbra`: by its name where that
@@ -151,12 +163,21 @@ impl Program {
     }
 
     /// For a command line `shell` reads. A path is quoted, since it may hold
-    /// a space, and PowerShell runs a quoted path only after `&`.
+    /// a space, and PowerShell runs a quoted path only after `&`. For `cmd` a
+    /// path that needs no quotes is given none, which PowerShell runs as well.
     pub fn line(&self, shell: Shell) -> String {
         match (self, shell) {
             (Program::Named, _) => "antumbra".to_string(),
             (Program::At(path), Shell::Posix) => format!("\"{}\"", path.display()),
             (Program::At(path), Shell::PowerShell) => format!("& \"{}\"", path.display()),
+            (Program::At(path), Shell::Cmd) => {
+                let path = path.display().to_string();
+                if bare(&path) {
+                    path
+                } else {
+                    format!("\"{path}\"")
+                }
+            }
         }
     }
 }
@@ -696,6 +717,69 @@ pub(crate) mod tests {
             (name == "ANTUMBRA_TOKEN").then(|| " from-env ".to_string())
         })?;
         assert_eq!(given.token()?, "from-env");
+        Ok(())
+    }
+
+    #[test]
+    fn a_program_is_quoted_for_cmd_only_where_it_must_be() {
+        let at = |path: &str| Program::At(PathBuf::from(path));
+        assert_eq!(Program::Named.line(Shell::Cmd), "antumbra");
+        assert_eq!(
+            at(r"C:\Users\José\bin\antumbra.exe").line(Shell::Cmd),
+            r"C:\Users\José\bin\antumbra.exe"
+        );
+        for path in [r"C:\my tools\antumbra.exe", r"C:\R&D\antumbra.exe"] {
+            assert_eq!(at(path).line(Shell::Cmd), format!("\"{path}\""));
+            assert_eq!(at(path).line(Shell::PowerShell), format!("& \"{path}\""));
+        }
+    }
+
+    /// The command lines as the shells themselves read them: this test's own
+    /// program, linked where a path is awkward, asked for its list of tests.
+    #[cfg(windows)]
+    #[test]
+    fn every_windows_shell_runs_the_line_written_for_it() -> anyhow::Result<()> {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+
+        let home = scratch::Scratch::new("shell-lines")?;
+        let me = std::env::current_exe()?;
+        let runs = |shell: &str, line: &str| -> anyhow::Result<bool> {
+            let mut command = Command::new(shell);
+            if shell == "cmd" {
+                // As Antigravity starts it.
+                command.raw_arg(format!("/s /c \"{line}\""));
+            } else {
+                command.args(["-NoProfile", "-NonInteractive", "-Command", line]);
+            }
+            let out = command.output()?;
+            Ok(out.status.success() && String::from_utf8_lossy(&out.stdout).contains(": test"))
+        };
+        // PowerShell 7 is not on every machine.
+        let mut powershells = vec!["powershell"];
+        if Command::new("pwsh").arg("-Version").output().is_ok() {
+            powershells.push("pwsh");
+        }
+        for name in ["plain", "with space", "tools (x86)", "R&D"] {
+            let dir = home.path().join(name);
+            std::fs::create_dir_all(&dir)?;
+            let exe = dir.join("antumbra.exe");
+            if std::fs::hard_link(&me, &exe).is_err() {
+                std::fs::copy(&me, &exe)?;
+            }
+            let bare = bare(&exe.display().to_string());
+            let program = Program::At(exe);
+            let cmd = format!("{} --list", program.line(Shell::Cmd));
+            assert!(runs("cmd", &cmd)?, "cmd: {cmd}");
+            for shell in &powershells {
+                let own = format!("{} --list", program.line(Shell::PowerShell));
+                assert!(runs(shell, &own)?, "{shell}: {own}");
+                // A line with no quotes in it is every shell's.
+                if bare {
+                    assert!(runs(shell, &cmd)?, "{shell}: {cmd}");
+                }
+            }
+        }
         Ok(())
     }
 }

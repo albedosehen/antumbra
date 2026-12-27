@@ -50,9 +50,10 @@ async fn stamps(
         };
         let agent = m["author_agent"].as_str().map(str::to_string);
         let tagged = match &agent {
-            Some(agent) => m["tags"]
-                .as_array()
-                .is_some_and(|tags| tags.iter().any(|t| t.as_str() == Some(agent.as_str()))),
+            Some(agent) => m["tags"].as_array().is_some_and(|tags| {
+                tags.iter()
+                    .any(|t| t.as_str() == Some(format!("via:{agent}").as_str()))
+            }),
             None => false,
         };
         out.push((content.to_string(), agent, tagged));
@@ -100,7 +101,7 @@ async fn rest_calls_are_stamped_with_the_agent_each_names() -> anyhow::Result<()
         .oneshot(call_through(
             &tok,
             None,
-            serde_json::json!({ "tool": "list_memories", "arguments": { "tags": ["codex"] } }),
+            serde_json::json!({ "tool": "list_memories", "arguments": { "tags": ["via:codex"] } }),
         )?)
         .await?;
     let theirs = json_of(theirs).await?;
