@@ -13,7 +13,7 @@
 //! Antumbra writes there. Where an agent reads a directory or a file of
 //! Antumbra's own, that is all its module writes: connecting again replaces
 //! it whole, and nothing a person wrote is edited ([`gemini`], [`opencode`],
-//! [`goose`]'s plugin, [`copilot`]'s hooks). Where an agent reads only its
+//! [`goose`]'s plugin, [`antigravity`]'s plugin, [`copilot`]'s hooks). Where an agent reads only its
 //! user's files, its module adds to them as setup adds to Claude Code's
 //! settings: with the agent's own command, or as text, adding only, with a
 //! backup, and never twice ([`codex`], [`copilot`]'s servers, one line of
@@ -29,6 +29,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+pub mod antigravity;
 pub mod bridge;
 pub mod codex;
 pub mod copilot;
@@ -51,16 +52,19 @@ pub enum Agent {
     Goose,
     /// OpenCode, 1.x and 2.x.
     Opencode,
+    /// Antigravity, by its CLI (`agy`).
+    Antigravity,
 }
 
 impl Agent {
     /// Every agent, in the order setup connects them.
-    pub const ALL: [Agent; 5] = [
+    pub const ALL: [Agent; 6] = [
         Agent::Gemini,
         Agent::Codex,
         Agent::Copilot,
         Agent::Goose,
         Agent::Opencode,
+        Agent::Antigravity,
     ];
 
     /// The name it is chosen by (`--agent`), recorded under, and named to the
@@ -72,6 +76,7 @@ impl Agent {
             Agent::Copilot => "copilot",
             Agent::Goose => "goose",
             Agent::Opencode => "opencode",
+            Agent::Antigravity => "antigravity",
         }
     }
 
@@ -83,6 +88,7 @@ impl Agent {
             Agent::Copilot => "Copilot CLI",
             Agent::Goose => "goose",
             Agent::Opencode => "OpenCode",
+            Agent::Antigravity => "Antigravity",
         }
     }
 
@@ -94,6 +100,7 @@ impl Agent {
             Agent::Copilot => "copilot",
             Agent::Goose => "goose",
             Agent::Opencode => "opencode",
+            Agent::Antigravity => "agy",
         }
     }
 
@@ -107,11 +114,23 @@ impl Agent {
 
 /// The shell an agent runs a hook's command in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// PowerShell is that shell's name.
+#[allow(clippy::enum_variant_names)]
 pub enum Shell {
     /// `sh -c`, `bash -c`.
     Posix,
     /// `powershell -Command`, `pwsh -Command`.
     PowerShell,
+    /// `cmd /s /c "..."`: `/s` takes off the quotes around the whole line and
+    /// leaves the line's own, so a quoted path is read whole, an `&` in it too.
+    Cmd,
+}
+
+/// Whether `path` reads as one word, unquoted, to `cmd` and to PowerShell
+/// alike.
+fn bare(path: &str) -> bool {
+    path.chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, '\\' | ':' | '.' | '_' | '-'))
 }
 
 /// How something outside this process runs `antumbra`: by its name where that
@@ -144,12 +163,21 @@ impl Program {
     }
 
     /// For a command line `shell` reads. A path is quoted, since it may hold
-    /// a space, and PowerShell runs a quoted path only after `&`.
+    /// a space, and PowerShell runs a quoted path only after `&`. For `cmd` a
+    /// path that needs no quotes is given none, which PowerShell runs as well.
     pub fn line(&self, shell: Shell) -> String {
         match (self, shell) {
             (Program::Named, _) => "antumbra".to_string(),
             (Program::At(path), Shell::Posix) => format!("\"{}\"", path.display()),
             (Program::At(path), Shell::PowerShell) => format!("& \"{}\"", path.display()),
+            (Program::At(path), Shell::Cmd) => {
+                let path = path.display().to_string();
+                if bare(&path) {
+                    path
+                } else {
+                    format!("\"{path}\"")
+                }
+            }
         }
     }
 }
@@ -326,6 +354,12 @@ fn own_config(agent: Agent, ground: &Ground<'_>) -> (PathBuf, &'static [&'static
             opencode::config_dir(ground),
             &["opencode.json", "opencode.jsonc"],
         ),
+        // Its settings, and the servers its user added; not the plugins
+        // directory, which setup makes.
+        Agent::Antigravity => (
+            antigravity::home(ground),
+            &["config.json", "mcp_config.json"],
+        ),
     }
 }
 
@@ -350,6 +384,7 @@ pub fn connect(agent: Agent, ground: &Ground<'_>, report: &dyn Report) -> anyhow
         Agent::Copilot => copilot::connect(ground, report),
         Agent::Goose => goose::connect(ground, report),
         Agent::Opencode => opencode::connect(ground, report),
+        Agent::Antigravity => antigravity::connect(ground, report),
     }
 }
 
@@ -361,6 +396,7 @@ pub fn check(agent: Agent, ground: &Ground<'_>) -> Vec<Finding> {
         Agent::Copilot => copilot::check(ground),
         Agent::Goose => goose::check(ground),
         Agent::Opencode => opencode::check(ground),
+        Agent::Antigravity => antigravity::check(ground),
     }
 }
 
@@ -535,7 +571,7 @@ pub(crate) mod tests {
             find: &nowhere,
         };
         // Each agent's config directory, and the config files of its own.
-        let own: [(Agent, PathBuf, &[&str]); 5] = [
+        let own: [(Agent, PathBuf, &[&str]); 6] = [
             (
                 Agent::Gemini,
                 home.path().join(".gemini"),
@@ -553,6 +589,11 @@ pub(crate) mod tests {
                 Agent::Opencode,
                 home.path().join(".config").join("opencode"),
                 &["opencode.json", "opencode.jsonc"],
+            ),
+            (
+                Agent::Antigravity,
+                home.path().join(".gemini").join("config"),
+                &["config.json", "mcp_config.json"],
             ),
         ];
         for (agent, dir, files) in own {
@@ -595,7 +636,13 @@ pub(crate) mod tests {
         };
         // goose is left out: setup adds its one line to goose's own
         // `config.yaml`, and makes the file where there is none.
-        for agent in [Agent::Gemini, Agent::Codex, Agent::Copilot, Agent::Opencode] {
+        for agent in [
+            Agent::Gemini,
+            Agent::Codex,
+            Agent::Copilot,
+            Agent::Opencode,
+            Agent::Antigravity,
+        ] {
             // Named with `--agent`, on a machine without it.
             connect(agent, &ground, &Told::default())?;
             let (dir, _) = own_config(agent, &ground);
@@ -670,6 +717,69 @@ pub(crate) mod tests {
             (name == "ANTUMBRA_TOKEN").then(|| " from-env ".to_string())
         })?;
         assert_eq!(given.token()?, "from-env");
+        Ok(())
+    }
+
+    #[test]
+    fn a_program_is_quoted_for_cmd_only_where_it_must_be() {
+        let at = |path: &str| Program::At(PathBuf::from(path));
+        assert_eq!(Program::Named.line(Shell::Cmd), "antumbra");
+        assert_eq!(
+            at(r"C:\Users\José\bin\antumbra.exe").line(Shell::Cmd),
+            r"C:\Users\José\bin\antumbra.exe"
+        );
+        for path in [r"C:\my tools\antumbra.exe", r"C:\R&D\antumbra.exe"] {
+            assert_eq!(at(path).line(Shell::Cmd), format!("\"{path}\""));
+            assert_eq!(at(path).line(Shell::PowerShell), format!("& \"{path}\""));
+        }
+    }
+
+    /// The command lines as the shells themselves read them: this test's own
+    /// program, linked where a path is awkward, asked for its list of tests.
+    #[cfg(windows)]
+    #[test]
+    fn every_windows_shell_runs_the_line_written_for_it() -> anyhow::Result<()> {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+
+        let home = scratch::Scratch::new("shell-lines")?;
+        let me = std::env::current_exe()?;
+        let runs = |shell: &str, line: &str| -> anyhow::Result<bool> {
+            let mut command = Command::new(shell);
+            if shell == "cmd" {
+                // As Antigravity starts it.
+                command.raw_arg(format!("/s /c \"{line}\""));
+            } else {
+                command.args(["-NoProfile", "-NonInteractive", "-Command", line]);
+            }
+            let out = command.output()?;
+            Ok(out.status.success() && String::from_utf8_lossy(&out.stdout).contains(": test"))
+        };
+        // PowerShell 7 is not on every machine.
+        let mut powershells = vec!["powershell"];
+        if Command::new("pwsh").arg("-Version").output().is_ok() {
+            powershells.push("pwsh");
+        }
+        for name in ["plain", "with space", "tools (x86)", "R&D"] {
+            let dir = home.path().join(name);
+            std::fs::create_dir_all(&dir)?;
+            let exe = dir.join("antumbra.exe");
+            if std::fs::hard_link(&me, &exe).is_err() {
+                std::fs::copy(&me, &exe)?;
+            }
+            let bare = bare(&exe.display().to_string());
+            let program = Program::At(exe);
+            let cmd = format!("{} --list", program.line(Shell::Cmd));
+            assert!(runs("cmd", &cmd)?, "cmd: {cmd}");
+            for shell in &powershells {
+                let own = format!("{} --list", program.line(Shell::PowerShell));
+                assert!(runs(shell, &own)?, "{shell}: {own}");
+                // A line with no quotes in it is every shell's.
+                if bare {
+                    assert!(runs(shell, &cmd)?, "{shell}: {cmd}");
+                }
+            }
+        }
         Ok(())
     }
 }

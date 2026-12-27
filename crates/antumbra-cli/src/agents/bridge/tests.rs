@@ -450,6 +450,7 @@ fn the_endpoint_speaks_to_a_server_as_an_mcp_client_does() -> anyhow::Result<()>
     assert!(first.contains("x-antumbra-host: bench"), "{first}");
     assert!(first.contains("user-agent: antumbra-bridge/"), "{first}");
     assert!(first.contains("(codex)"), "{first}");
+    assert!(first.contains("x-antumbra-agent: codex"), "{first}");
     assert!(!first.contains("mcp-session-id:"), "{first}");
     let second = requests[1].to_lowercase();
     assert!(second.contains("mcp-session-id: s-9"), "{second}");

@@ -109,6 +109,28 @@ out="$(run "$(stop s6 'looked a tool up')")"
 reminds "$out"
 check 'a tool only named inside a result does not' $?
 
+# Antigravity's own line for a call of an MCP tool.
+printf '%s\n' '{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"call_mcp_tool","args":{"Arguments":"{}","ServerName":"\"antumbra_antumbra\"","ToolName":"\"store_memory\""}}]}' > "$TRANSCRIPT"
+out="$(run "$(stop sg 'saved it')")"
+test -z "$out"
+check 'a save through Antigravity counts as one' $?
+printf '%s\n' '{"type":"GENERIC","content":"{\"ToolName\":\"store_memory\"}"}' > "$TRANSCRIPT"
+out="$(run "$(stop sg2 'looked')")"
+reminds "$out"
+check 'and one only quoted in a result does not' $?
+
+echo 'a reminded turn the user cancelled'
+# `antumbra hook` tells the script of it as a stop the reminder caused.
+export ANTUMBRA_CAPTURE_EVERY_SECS=0
+run '{"session_id":"sx","hook_event_name":"Stop","last_assistant_message":"one"}' > /dev/null
+out="$(run '{"session_id":"sx","hook_event_name":"Stop","stop_hook_active":true}')"
+test -z "$out" && test ! -e "$CURL_ARGS"
+check 'is reported to nobody' $?
+out="$(run '{"session_id":"sx","hook_event_name":"Stop","last_assistant_message":"two"}')"
+reminds "$out" && test -e "$CURL_ARGS"
+check 'and the turn after it is reported and reminded' $?
+unset ANTUMBRA_CAPTURE_EVERY_SECS
+
 echo 'a stop the nudge itself caused'
 out="$(ANTUMBRA_CAPTURE_EVERY_SECS=0 run '{"session_id":"s7","hook_event_name":"Stop","stop_hook_active":true,"last_assistant_message":"saved"}')"
 test -z "$out"

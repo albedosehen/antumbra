@@ -149,7 +149,13 @@ pub fn announcement(waiting: &[&Memory], host: &str, now: DateTime<Utc>) -> Opti
         if waiting.len() == 1 { "" } else { "s" }
     );
     for m in waiting {
-        let from = m.author_host.as_deref().unwrap_or("unknown host");
+        let host = m.author_host.as_deref().unwrap_or("unknown host");
+        // The agent that left it, where one was named: a note from Codex on
+        // a machine is read differently from one Claude Code left there.
+        let from = match m.author_agent.as_deref() {
+            Some(agent) => format!("{host} via {}", crate::agent::title(agent)),
+            None => host.to_string(),
+        };
         out.push_str(&format!(
             "\n- {} (from {from}, {}; id {})",
             title(&m.content),
@@ -282,6 +288,15 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("complete_handoff"), "{text}");
+        // One left through a named agent says which.
+        let mut through = (*waiting[0]).clone();
+        through.author_agent = Some("codex".into());
+        let text = announcement(&[&through], "Kestrel", now).context("one is announced")?;
+        assert!(
+            text.contains("- Newer note for any (from windows via Codex, 1h ago; id memory:b)"),
+            "{text}"
+        );
+        let text = announcement(&waiting, "Kestrel", now).context("two handoffs are announced")?;
         assert!(text.len() < 600, "a few hundred characters: {}", text.len());
         // A handoff for any machine waits everywhere; nothing waiting says
         // nothing at all.
