@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.6.1 - 2026-12-26
+
+Antumbra connects a seventh coding agent, Google's Antigravity, and every memory, behavior and handoff now says which agent it was written through. A deployment that moved its database to SurrealDB 4 can name that in one durable place.
+
+### Before you upgrade
+
+- **A server whose database was moved to SurrealDB 4** sets `ANTUMBRA_SURREAL_IMAGE=surrealdb/surrealdb:v4.0.2` in `docker/.env` before its next `docker compose up` or deploy. Without it the stack starts SurrealDB 3.2.4, which finds no data in a converted store and starts an empty database (#619).
+- **Upgrade the server as well as each machine** for memories to say which agent they came through: the server is what stamps them.
+- **Run `antumbra setup` again on a machine that has Antigravity**, to connect it.
+
+### Agents
+
+- **Antigravity.** `antumbra setup` connects Google's Antigravity through its CLI, `agy`, when it finds it, or by name with `--agent antigravity`. It writes one plugin of Antumbra's own, `~/.gemini/config/plugins/antumbra`, with the MCP bridge and three hooks: a session opens with memory, each prompt is recalled for, and a turn's end is reminded to store. Antigravity's own `mcp_config.json` and `hooks.json` are not edited. `antumbra join --connect` adds a joined workspace the same way. It was run live on macOS and on Windows (#621).
+- **On Windows**, a hook command for Antigravity names `antumbra` without quotes where its path needs none, so the line reads the same in `cmd`, Windows PowerShell and PowerShell 7 (#625).
+
+### Memory
+
+- **Every write says which agent it came through.** The bridge names its agent to the server, and a client that names none is known by the name its MCP handshake gives. Recalled and listed memories carry `author_agent`, a handoff carries `from_agent` and is announced as left "from <machine> via <agent>", and the dashboard and the terminal console show it. Memories written before this have none (#622).
+- **An agent is a tag**, `via:claude` or `via:codex`, so `recall_memories` and `list_memories` narrow to what one agent wrote, and the dashboard browses by agent. A plain `claude` stays a topic: a note about Claude (#622, #625).
+
+### Server
+
+- **`ANTUMBRA_SURREAL_IMAGE`** in `docker/.env` chooses the stack's SurrealDB image. Unset, nothing changes. `docker/README.md` now has the full steps for moving the server to SurrealDB 4, as they were run on a store of 10,014 memories (#619).
+
+### Dependencies
+
+- **`ammonia` 4.2.7**, for RUSTSEC-2026-0716, a cross-site scripting flaw in the HTML sanitizer SurrealDB carries (#625).
+
+### Known limits
+
+- **Antigravity asks before it runs an Antumbra tool** until its permissions allow `mcp(antumbra_antumbra/*)`, and `agy -p` refuses a tool that would need asking. Setup leaves those permissions as they are.
+- 0.6.0's other limits stand: SurrealDB 4.1 is not taken, nothing is encrypted yet, about one memory in four gets no kind, and training needs an NVIDIA GPU.
+
 ## 0.6.0 - 2026-12-13
 
 Antumbra moves to SurrealDB 4.0.2, the first SurrealDB 4 release that enforces a member's permissions on vector search, and with it clears five advisories it carried. Every memory is tagged with where it applies and what kind of note it is, and the dashboard browses memory by tag. Claude Code reaches the server through the MCP bridge, as every other agent does. 0.5.4 was not released; its work is here.

@@ -194,12 +194,12 @@ started=$(date +%s)
 ctx=$(run_in "$work/clone" "$work/small.json" | context)
 took=$(( $(date +%s) - started ))
 check "does not wait for the report (${took} s, the stub takes 5)" test "$took" -lt 4
-for _ in $(seq 1 30); do [ -e "$marker" ] && break; sleep 0.2; done
+for _ in $(seq 1 30); do grep -qs "token handed on" "$marker" && break; sleep 0.2; done
 check "reports the last three days of merges" grep -q 'claude reanchor --days 3' "$marker"
 check "hands the report the token" grep -q 'token handed on' "$marker"
 check "still answers" grep -q 'first small' <<<"$ctx"
 # The stub's brief says the session is in the mode the rules are for.
-for _ in $(seq 1 30); do [ -e "$remembered" ] && break; sleep 0.2; done
+for _ in $(seq 1 30); do grep -qs "token handed on" "$remembered" && break; sleep 0.2; done
 check "keeps the rules the session runs by" grep -q 'claude remember' "$remembered"
 check "hands that the token" grep -q 'token handed on' "$remembered"
 
