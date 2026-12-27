@@ -209,21 +209,38 @@ pub fn answered(agent: Agent, event: Event, input: &Value) -> bool {
 
 /// The last thing the assistant said, in the text of an Antigravity
 /// conversation's transcript (`transcript.jsonl`, one step a line): the
-/// content of its last `PLANNER_RESPONSE` that has any. Antigravity hands its
-/// turn's-end hook the transcript's path and not the answer. The transcript's
+/// content of the last `PLANNER_RESPONSE` that has any since the user last
+/// spoke. A turn that ended with nothing said has no answer, and an earlier
+/// turn's is not it. Antigravity hands its turn's-end hook the transcript's
+/// path and not the answer. The transcript's
 /// shape is Antigravity's own and not promised, so anything that does not
 /// read as expected is no answer, and the turn goes unjudged.
 pub fn last_in_transcript(transcript: &str) -> Option<String> {
-    transcript.lines().rev().find_map(|line| {
-        let step: Value = serde_json::from_str(line).ok()?;
-        if step.get("type").and_then(Value::as_str) != Some("PLANNER_RESPONSE") {
-            return None;
-        }
-        step.get("content")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .filter(|text| !text.trim().is_empty())
-    })
+    transcript
+        .lines()
+        .rev()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .take_while(|step| step.get("type").and_then(Value::as_str) != Some("USER_INPUT"))
+        .filter(|step| step.get("type").and_then(Value::as_str) == Some("PLANNER_RESPONSE"))
+        .find_map(|step| {
+            step.get("content")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .filter(|text| !text.trim().is_empty())
+        })
+}
+
+/// A turn's end that is not answered, as the script is told of it: one its
+/// own reminder caused, with no answer to report. The script then only
+/// forgets that it reminded. Were it not run, the reminder of a turn the user
+/// cancelled would be taken for the next turn's, which would go unjudged and
+/// unreminded.
+pub fn unanswered(mut heard: Value) -> Value {
+    if let Some(heard) = heard.as_object_mut() {
+        heard.insert("stop_hook_active".into(), Value::Bool(true));
+        heard.remove("last_assistant_message");
+    }
+    heard
 }
 
 /// What a script said, whichever of its ways it said it.
@@ -480,7 +497,8 @@ fn serve(args: &HookArgs) -> anyhow::Result<Option<String>> {
     let mut raw = Vec::new();
     std::io::stdin().take(MOST).read_to_end(&mut raw)?;
     let input: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
-    if !answered(args.agent, args.event, &input) {
+    let answers = answered(args.agent, args.event, &input);
+    if !answers && args.event != Event::Stop {
         return Ok(None);
     }
     let mut heard = heard(args.agent, args.event, &input);
@@ -503,6 +521,9 @@ fn serve(args: &HookArgs) -> anyhow::Result<Option<String>> {
             heard.insert("last_assistant_message".into(), Value::String(said));
         }
     }
+    if !answers {
+        heard = unanswered(heard);
+    }
     let script = script_path(&home.join(".antumbra"), args.event);
     if !script.is_file() {
         anyhow::bail!(
@@ -517,6 +538,9 @@ fn serve(args: &HookArgs) -> anyhow::Result<Option<String>> {
         &script_env(&reach, args.agent),
         cwd.as_deref(),
     )?;
+    if !answers {
+        return Ok(None);
+    }
     let said = said(args.event, &stdout);
     if args.agent == Agent::Goose {
         // goose reads nothing a hook prints, so what the script said goes

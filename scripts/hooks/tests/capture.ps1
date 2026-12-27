@@ -136,6 +136,24 @@ foreach ($script:runner in $runners) {
     $out = Invoke-Hook @{ session_id = "$session-q"; hook_event_name = 'Stop'; last_assistant_message = 'looked a tool up'; transcript_path = $transcript }
     Check 'a tool only named inside a result does not' (Reminds $out)
 
+    # Antigravity's own line for a call of an MCP tool.
+    Set-Content -LiteralPath $transcript -Value '{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"call_mcp_tool","args":{"Arguments":"{}","ServerName":"\"antumbra_antumbra\"","ToolName":"\"store_memory\""}}]}'
+    $out = Invoke-Hook @{ session_id = "$session-g"; hook_event_name = 'Stop'; last_assistant_message = 'saved it'; transcript_path = $transcript }
+    Check 'a save through Antigravity counts as one' ($out -eq '')
+    Set-Content -LiteralPath $transcript -Value '{"type":"GENERIC","content":"{\"ToolName\":\"store_memory\"}"}'
+    $out = Invoke-Hook @{ session_id = "$session-g2"; hook_event_name = 'Stop'; last_assistant_message = 'looked'; transcript_path = $transcript }
+    Check 'and one only quoted in a result does not' (Reminds $out)
+    Remove-Item (Join-Path $run "antumbra-capture-Stop-$session-g2") -ErrorAction SilentlyContinue
+
+    Write-Output 'a reminded turn the user cancelled'
+    # `antumbra hook` tells the script of it as a stop the reminder caused.
+    $null = Invoke-Hook @{ session_id = "$session-x"; hook_event_name = 'Stop'; last_assistant_message = 'one' }
+    $out = Invoke-Hook @{ session_id = "$session-x"; hook_event_name = 'Stop'; stop_hook_active = $true }
+    Check 'is reported to nobody' (($out -eq '') -and -not (Test-Path $request))
+    $out = Invoke-Hook @{ session_id = "$session-x"; hook_event_name = 'Stop'; last_assistant_message = 'two' }
+    Check 'and the turn after it is reported and reminded' ((Test-Path $request) -and (Reminds $out))
+    Remove-Item (Join-Path $run "antumbra-capture-Stop-$session-x") -ErrorAction SilentlyContinue
+
     Write-Output 'a stop the nudge itself caused'
     $out = Invoke-Hook @{ session_id = "$session-a"; hook_event_name = 'Stop'; stop_hook_active = $true; last_assistant_message = 'saved' }
     Check 'goes through, with no sentinel left to say so' ($out -eq '')

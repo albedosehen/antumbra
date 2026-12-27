@@ -120,9 +120,11 @@ if [ -n "$transcript" ] && [ -r "$transcript" ]; then
   [ "$mark" -gt "$size" ] && mark=0
   # No further back than four megabytes, however long the session.
   [ $((size - mark)) -gt 4194304 ] && mark=$((size - 4194304))
-  # A tool call's own name, not one quoted inside a result.
+  # A tool call's own name, not one quoted inside a result. Antigravity calls
+  # every MCP tool through one of its own, and names the tool in that one's
+  # arguments, as JSON inside JSON.
   if tail -c "+$((mark + 1))" "$transcript" 2>/dev/null \
-    | grep -Eq '"name"[[:space:]]*:[[:space:]]*"[^"]*(store_memory|record_behavior)"'; then
+    | grep -Eq '"name"[[:space:]]*:[[:space:]]*"[^"]*(store_memory|record_behavior)"|"ToolName"[[:space:]]*:[[:space:]]*"(\\")?(store_memory|record_behavior)(\\")?"'; then
     saved=1
   fi
 fi
