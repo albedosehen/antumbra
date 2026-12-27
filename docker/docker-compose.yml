@@ -12,7 +12,13 @@ services:
     # 3.2 for DISKANN, which 3.0.5 does not parse -- driftnet's chunk index
     # needs it, and antumbra's own client is already on the 3.2.4 SDK. Pinned
     # rather than :latest, which on Docker Hub still resolves to 2.4.0.
-    image: surrealdb/surrealdb:v3.2.4
+    #
+    # A store moved to SurrealDB 4 names its image in docker/.env
+    # (ANTUMBRA_SURREAL_IMAGE=surrealdb/surrealdb:v4.0.2), so that every later
+    # compose command and deploy keeps it: a deploy recreates this service when
+    # its image changes. Never start a store SurrealDB 4 has converted on a 3.x
+    # image: 3.x finds no data in it and starts an empty database.
+    image: ${ANTUMBRA_SURREAL_IMAGE:-surrealdb/surrealdb:v3.2.4}
     container_name: antumbra-surrealdb
     user: "65532:65532"
     command:
