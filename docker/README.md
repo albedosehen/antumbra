@@ -140,10 +140,54 @@ copal answers on the compose network and on `127.0.0.1:8092` only: its default `
 Nothing requires it: Antumbra uses the SurrealDB 4 SDK, which connects to the `v3.2.4` server this stack runs. When you do move the `surrealdb` service to a `v4` image, know that SurrealDB 4.0's upgrade is one-way and, in 4.0, experimental:
 
 - A 4.0 server refuses to start on the data a 3.x server wrote until it is started once with `SURREAL_EXPERIMENTAL_UPGRADE_FROM_3X=true`.
-- 4.0 drops RocksDB, which this stack's server uses, and converts the directory to SurrealKV on that first start. It needs room for two copies, and it answers neither `/health` nor `isready` until the conversion finishes, so give the healthcheck time at that start.
-- A 3.x server cannot open the directory afterwards.
+- 4.0 drops RocksDB, which this stack's server uses. On that first start it converts the directory to SurrealKV in place and keeps the RocksDB files in `_rocksdb_backup/` inside it, so it needs room for both. It answers neither `/health` nor `isready` until the conversion finishes.
+- A 3.x server cannot read the directory afterwards: it finds no RocksDB data there and starts an empty database. That is why the image is named in `docker/.env` and not only on the command line: a deploy, or any `up` of `antumbra-mcp`, recreates `surrealdb` from the compose file, and without `ANTUMBRA_SURREAL_IMAGE` that is `v3.2.4` again.
 
-So first take a `surreal export` with the 3.x server and copy `ANTUMBRA_SURREAL_DATA`. After the upgrade, rebuild the two full-text indexes, whose scores are otherwise off for memories that were updated and later deleted: `REBUILD INDEX memory_content_fts ON memory;` and `REBUILD INDEX document_chunk_content_fts ON document_chunk;`, each as its own statement. Rebuilding the HNSW indexes is optional and only makes searches faster. SurrealDB's guide, "Upgrading from 3.x to 4.0", has the rest.
+The steps, from the repository root; on a GPU host add the GPU compose files to each `docker compose` command. `surreal sql` and `surreal export` read the root password from `SURREAL_PASS` in the container's environment, which compose sets.
+
+1. **Back up with the 3.x server.** A logical export, over HTTP (the websocket endpoint refuses it), and a copy of the data directory with the server stopped:
+
+   ```sh
+   docker compose -f docker/docker-compose.yml stop antumbra-mcp
+   docker exec antumbra-surrealdb /surreal export --endpoint http://localhost:8000 --user root --ns antumbra --db main - > antumbra-3x.surql
+   docker compose -f docker/docker-compose.yml stop surrealdb
+   cp -a "$ANTUMBRA_SURREAL_DATA" antumbra-3x-data   # on Linux the files are uid 65532's: copy as a user that can read them
+   ```
+
+2. **Name the new image in `docker/.env`, and keep it there:**
+
+   ```dotenv
+   ANTUMBRA_SURREAL_IMAGE=surrealdb/surrealdb:v4.0.2
+   ```
+
+3. **Convert, once,** in a one-off container on the same directory with the opt-in, removed once it answers:
+
+   ```sh
+   docker compose -f docker/docker-compose.yml run -d --name antumbra-surrealdb-upgrade \
+     -e SURREAL_EXPERIMENTAL_UPGRADE_FROM_3X=true surrealdb
+   until docker exec antumbra-surrealdb-upgrade /surreal isready --endpoint ws://localhost:8000; do sleep 2; done
+   docker logs antumbra-surrealdb-upgrade 2>&1 | grep -i migrat
+   docker stop antumbra-surrealdb-upgrade && docker rm antumbra-surrealdb-upgrade
+   ```
+
+4. **Start it and rebuild the indexes.** The upgrade rewrites no index. A full-text index on a table where a record was updated and later deleted scores too low until it is rebuilt, and an HNSW index built before 3.3.1 in which more than nine records hold one vector leaves records out of nearest-neighbour results; the rest only answer more slowly. Rebuilding all of them, each as its own statement, covers both:
+
+   ```sh
+   docker compose -f docker/docker-compose.yml up -d surrealdb
+   q() { docker exec -i antumbra-surrealdb /surreal sql --endpoint ws://localhost:8000 --user root --ns antumbra --db main --json --hide-welcome; }
+   for t in $(echo 'INFO FOR DB;' | q | jq -r '.[0].tables | keys[]'); do
+     for i in $(echo "INFO FOR TABLE $t;" | q | jq -r '.[0].indexes | keys[]'); do
+       echo "REBUILD INDEX $i ON $t;" | q
+     done
+   done
+   docker compose -f docker/docker-compose.yml up -d antumbra-mcp
+   ```
+
+5. **Compare.** Count each table before step 1 and after step 4 (`SELECT count() FROM memory GROUP ALL;` and so on), and the memories of each workspace (`SELECT tenant_id, count() FROM memory GROUP BY tenant_id;`).
+
+On a store of 10,014 memories and 54,339 memory chunks (533 MB of RocksDB), the conversion took 4 seconds and rebuilding every index 57, and the counts and a fingerprint of every memory's content came through unchanged.
+
+To go back before step 3, remove `ANTUMBRA_SURREAL_IMAGE`. After it, stop the stack, put the copy from step 1 back as `ANTUMBRA_SURREAL_DATA`, and remove `ANTUMBRA_SURREAL_IMAGE`; anything written since is lost. SurrealDB's guide, "Upgrading from 3.x to 4.0", has the rest.
 
 ## Notes
 
