@@ -11,7 +11,7 @@
 //!   about a repository is about it whichever machine wrote it down; a memory
 //!   about nothing in git is most often about the machine.
 //! - **What it was written through** ([`Facet::Agent`]): the coding agent
-//!   that called the tool (`claude`, `codex`, `antigravity`), on every
+//!   that called the tool, as `via:claude` or `via:codex`, on every
 //!   memory stamped with one ([`crate::agent`]). Where a memory applies does
 //!   not depend on it, so a memory anchored to a repository carries it too.
 //! - **What kind of note it is** ([`Facet::Kind`], [`Kind`]): a record's own
@@ -277,10 +277,12 @@ pub fn device_tag(host: &str) -> Option<String> {
         .and_then(|h| normalize(&h))
 }
 
-/// The tag a coding agent is shown as: its name as memories are stamped
-/// with it ([`crate::agent::normalize`]).
+/// The tag a coding agent is shown as: `via:` and its name as memories are
+/// stamped with it ([`crate::agent::normalize`]). The bare name is left to
+/// writers: a note about Claude is tagged `claude`, and most of what Claude
+/// writes is not about Claude.
 pub fn agent_tag(agent: &str) -> Option<String> {
-    crate::agent::normalize(agent).and_then(|a| normalize(&a))
+    crate::agent::normalize(agent).and_then(|a| normalize(&format!("via:{a}")))
 }
 
 /// The group a STORED tag belongs to, read from the tag alone: a kind's name
