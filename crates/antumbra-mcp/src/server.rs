@@ -49,6 +49,12 @@ pub struct McpServer {
     /// the server cached per identity, because two machines can share an
     /// identity and its token. `None` = the call named no machine.
     device: Option<String>,
+    /// The coding agent the current call came through (`claude`, `codex`,
+    /// ...), as [`antumbra_core::agent::normalize`] names it: what the call
+    /// writes is stamped as written through it. Set on a per-call copy
+    /// ([`McpServer::called_through`]), as `device` is. `None` = the call
+    /// named no agent.
+    agent: Option<String>,
     /// The compartment new memories land in when none is named (the session's
     /// fresh space; engine-isolated to this user until shared).
     default_compartment: CompartmentId,
@@ -319,7 +325,8 @@ impl McpServer {
         )
         .with_embedding(embedding)
         .in_compartment(compartment)
-        .by(self.user.clone(), self.device());
+        .by(self.user.clone(), self.device())
+        .through(self.agent());
         let mut evidence = p.evidence.unwrap_or_default();
         if let Some(prov) = p.provenance {
             evidence.push(anchor_from(prov)?.to_evidence());

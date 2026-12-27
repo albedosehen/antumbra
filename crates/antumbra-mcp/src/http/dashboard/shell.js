@@ -349,7 +349,11 @@ function handoffItem(note) {
     h(
       "p",
       { class: "meta small muted" },
-      h("span", {}, `from ${note.from_host || "unknown"}`),
+      h(
+        "span",
+        {},
+        `from ${note.from_host || "unknown"}${note.from_agent ? ` via ${note.from_agent}` : ""}`,
+      ),
       h("span", {}, `for ${note.for_host || "any device"}`),
       h("span", { title: note.left_at || "" }, note.left_at ? ago(note.left_at) : ""),
       h("span", { class: "mono" }, note.id),

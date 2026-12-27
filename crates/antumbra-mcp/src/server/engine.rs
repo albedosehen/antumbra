@@ -72,6 +72,7 @@ impl McpServer {
             user,
             host,
             device: None,
+            agent: None,
             default_compartment,
             auto_propose: None,
             serve,
@@ -183,6 +184,23 @@ impl McpServer {
             None => asked.clone(),
         }));
         call
+    }
+
+    /// This server for one call through the coding agent `agent`, a name
+    /// already normalized ([`antumbra_core::agent::normalize`]): what the
+    /// call writes is stamped as written through it. A copy, as
+    /// [`McpServer::called_from`] is: one identity's token is used by every
+    /// agent on its machines.
+    #[must_use]
+    pub fn called_through(&self, agent: String) -> Self {
+        let mut call = self.clone();
+        call.agent = Some(agent);
+        call
+    }
+
+    /// The coding agent the current call came through, when it named one.
+    pub(super) fn agent(&self) -> Option<&str> {
+        self.agent.as_deref()
     }
 
     /// The machine the current call came from, normalized as host names are
@@ -725,6 +743,18 @@ impl ServerHandler for McpServer {
             .and_then(|parts| crate::http::caller_device(&parts.headers))
             .map(|device| self.called_from(device));
         let server = called_from.as_ref().unwrap_or(self);
+        // The agent the request names, else the one its client's handshake
+        // named, which every MCP client gives (`clientInfo.name`).
+        let called_through = parts
+            .and_then(|parts| crate::http::caller_agent(&parts.headers))
+            .or_else(|| {
+                context
+                    .peer
+                    .peer_info()
+                    .and_then(|info| antumbra_core::agent::normalize(&info.client_info.name))
+            })
+            .map(|agent| server.called_through(agent));
+        let server = called_through.as_ref().unwrap_or(server);
         let given_only = parts
             .and_then(|parts| crate::http::caller_tools(&parts.headers))
             .map(|asked| server.given_only(&asked));

@@ -159,6 +159,9 @@ async fn import(url: &str, a: &BehaveArgs, path: &str) -> anyhow::Result<()> {
             &tenant,
             &user,
             &host,
+            // An import from a file, by a person at the command line: no
+            // agent wrote it.
+            None,
             id.clone(),
             &row.spec,
             status,

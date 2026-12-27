@@ -160,6 +160,12 @@ pub(super) struct MemoryView {
     /// memory written before writes were stamped at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) author_host: Option<String>,
+    /// The coding agent it was written through (`claude`, `codex`,
+    /// `antigravity`, ...), as the agent's connection named it. Absent where
+    /// none was named, and on a memory written before writes were stamped
+    /// with one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) author_agent: Option<String>,
     /// The git anchor parsed from the memory's evidence, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) provenance: Option<ProvenanceView>,
@@ -243,6 +249,7 @@ impl From<&Memory> for MemoryView {
             confidence: m.confidence,
             reinforcement: m.reinforcement,
             author_host: m.author_host.clone(),
+            author_agent: m.author_agent.clone(),
             provenance: GitProvenance::from_evidence(&m.evidence)
                 .as_ref()
                 .map(ProvenanceView::from),
@@ -805,6 +812,9 @@ pub(super) struct HandoffView {
     /// The machine that left it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) from_host: Option<String>,
+    /// The coding agent that left it, where one was named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) from_agent: Option<String>,
     /// The machine it is for, or `any`.
     pub(super) for_host: String,
     pub(super) left_at: String,

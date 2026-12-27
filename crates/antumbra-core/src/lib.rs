@@ -10,6 +10,7 @@
 //! - **antumbra** = the counterfactual boundary, the ([`boundary`])
 
 pub mod adapter;
+pub mod agent;
 pub mod behavior;
 pub mod boundary;
 pub mod calibrate;
