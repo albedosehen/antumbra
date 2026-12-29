@@ -374,13 +374,15 @@ services:
   # then point ANTUMBRA_COPAL_ADDR at http://copal:8080 in docker/.env.
   #
   # copal keeps its own SurrealDB, so its lifecycle and blast radius stay
-  # apart from the memory store's. The database wants the `files`
-  # experimental capability and an existing, allowlisted bucket folder; the
-  # data directory must be writable by the image's nonroot user (uid 65532),
-  # like ANTUMBRA_SURREAL_DATA:
-  #   mkdir -p "$COPAL_SURREAL_DATA/db" "$COPAL_SURREAL_DATA/buckets"
+  # apart from the memory store's. The data directory must be writable by the
+  # image's nonroot user (uid 65532), like ANTUMBRA_SURREAL_DATA:
+  #   mkdir -p "$COPAL_SURREAL_DATA/db"
+  #
+  # A database moved to SurrealDB 4 (docker/README.md, "Moving copal's database
+  # to SurrealDB 4") names its image in docker/.env and keeps it there, for the
+  # reason given for ANTUMBRA_SURREAL_IMAGE above.
   copal-surrealdb:
-    image: surrealdb/surrealdb:v3.2.4
+    image: ${COPAL_SURREAL_IMAGE:-surrealdb/surrealdb:v3.2.4}
     container_name: antumbra-copal-surrealdb
     profiles: ["copal"]
     user: "65532:65532"
@@ -390,12 +392,9 @@ services:
       - root
       - --bind
       - 0.0.0.0:8000
-      - --allow-experimental=files
       - rocksdb:/data/db
     environment:
       - SURREAL_PASS=${COPAL_SURREAL_PASS:-}
-      - SURREAL_CAPS_ALLOW_EXPERIMENTAL=*
-      - SURREAL_BUCKET_FOLDER_ALLOWLIST=/data/buckets
     volumes:
       - ${COPAL_SURREAL_DATA:-./copal-surrealdb}:/data
     security_opt:
