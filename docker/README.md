@@ -119,7 +119,7 @@ With `ANTUMBRA_COPAL_ADDR` set, `ingest_document` archives each document's origi
 ```dotenv
 # in docker/.env:
 COPAL_IMAGE=<image>
-COPAL_SURREAL_DATA=/path/for/copal-surrealdb     # mkdir -p $COPAL_SURREAL_DATA/{db,buckets}, writable by uid 65532
+COPAL_SURREAL_DATA=/path/for/copal-surrealdb     # mkdir -p $COPAL_SURREAL_DATA/db, writable by uid 65532
 COPAL_SURREAL_PASS=<generated>
 COPAL_BLOB_ENCRYPTION_KEY=<64 hex>                # openssl rand -hex 32; losing it loses every sealed original
 COPAL_ADMIN_TOKEN=<generated>
@@ -134,6 +134,40 @@ docker compose -f docker/docker-compose.yml up -d antumbra-mcp
 ```
 
 copal answers on the compose network and on `127.0.0.1:8092` only: its default `header` auth trusts the caller to name its tenant, which is how antumbra presents each workspace as its own tenant, and why it never belongs on the LAN. For copal's `keys` auth mode, set `ANTUMBRA_COPAL_KEY` (or pass `--copal-keys`) instead.
+
+### Moving copal's database to SurrealDB 4
+
+copal's image has to be from 2026-11-08 or later (Oneiriq/copal `f541e98`), the first built on the SurrealDB 4 SDK. The database is small enough to export and import into an empty directory, so nothing is converted in place and the old directory stays as the way back. On a GPU host add the GPU compose files to each `docker compose` command.
+
+1. **Stop copal and export its database.** Ingest fails until step 4.
+
+   ```sh
+   docker compose -f docker/docker-compose.yml --profile copal stop copal
+   docker exec antumbra-copal-surrealdb /surreal export --endpoint http://localhost:8000 --user root --ns copal --db copal - > copal-3x.surql
+   docker compose -f docker/docker-compose.yml --profile copal stop copal-surrealdb
+   mv "$COPAL_SURREAL_DATA" "$COPAL_SURREAL_DATA-3x"
+   mkdir -p "$COPAL_SURREAL_DATA/db"   # writable by uid 65532
+   ```
+
+2. **Name both images in `docker/.env`, and keep them there:**
+
+   ```dotenv
+   COPAL_SURREAL_IMAGE=surrealdb/surrealdb:v4.0.2
+   COPAL_IMAGE=ghcr.io/oneiriq/copal:<commit>
+   ```
+
+3. **Import, and check the links.** The count must be 0, or the list empty. copal's sweep erases a stored file that nothing links to, so don't start copal otherwise.
+
+   ```sh
+   docker compose -f docker/docker-compose.yml --profile copal up -d copal-surrealdb
+   docker exec -i antumbra-copal-surrealdb /surreal import --endpoint http://localhost:8000 --user root --ns copal --db copal /dev/stdin < copal-3x.surql
+   echo 'SELECT count() AS unlinked FROM blob WHERE refcount > 0 AND array::len(inbound_files) + array::len(inbound_versions) = 0 GROUP ALL;' |
+     docker exec -i antumbra-copal-surrealdb /surreal sql --endpoint ws://localhost:8000 --user root --ns copal --db copal --json --hide-welcome
+   ```
+
+4. **Start copal:** `docker compose -f docker/docker-compose.yml --profile copal up -d copal`.
+
+To go back, stop both, put `$COPAL_SURREAL_DATA-3x` back and undo step 2; anything written since is lost. Don't import an export into SurrealDB 3.2.4 to 3.3.0: those versions leave the links out, and the sweep would erase every stored file.
 
 ## Moving the server to SurrealDB 4
 
