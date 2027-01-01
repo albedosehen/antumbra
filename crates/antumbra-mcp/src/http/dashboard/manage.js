@@ -506,8 +506,8 @@ function drawMembers() {
       const you = m.user === out.you;
       const lastOwner = m.role === "owner" && owners === 1;
       // Only an owner changes roles; the last owner's is not offered.
-      let role = h("span", { class: "tag" }, m.role);
-      if (yours === "owner" && !lastOwner) {
+      let role = h("span", { class: "tag" }, m.guest ? "guest" : m.role);
+      if (!m.guest && yours === "owner" && !lastOwner) {
         role = h(
           "select",
           { class: "role", "aria-label": `Role of ${name}` },
