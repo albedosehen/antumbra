@@ -667,6 +667,11 @@ async fn a_retried_publish_replays_its_version_and_the_next_one_does_not() -> an
         "another workspace is new"
     );
     assert!(first.starts_with("antumbra-relic-"));
+    // As 0.6.1 made it: a publish that failed there is retried here.
+    assert_eq!(
+        publish("ws:one", "user:a", 2).await?,
+        "antumbra-relic-ea8e58cb2f70ca1c"
+    );
     Ok(())
 }
 

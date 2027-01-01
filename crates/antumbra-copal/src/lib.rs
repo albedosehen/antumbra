@@ -282,11 +282,14 @@ impl CopalArchive {
 
     /// Store one version of a relic: a new copal file at
     /// `relics/<slug>/v<number>.html`, `public` or `private`. The create is
-    /// idempotent per (workspace, owner, slug, number), so a publish retried
-    /// after a failure replays the same file instead of adding a second. The
-    /// owner is in it because a publisher may not know that a slug is taken by
-    /// a page they cannot see: theirs is then another file at a path in use,
-    /// which copal refuses, and not a new text for the page that is there.
+    /// idempotent per (workspace, slug, number), so a publish retried after a
+    /// failure replays the same file instead of adding a second.
+    ///
+    /// A first version's key has its owner too. Its publisher may not know that
+    /// the slug is taken by a page they cannot see: theirs is then another file
+    /// at a path in use, which copal refuses, and not a new text for the page
+    /// that is there. Whoever publishes a later version owns the relic, so its
+    /// key is as it was before 0.6.2, and a publish that failed then is retried.
     #[allow(clippy::too_many_arguments)]
     pub async fn put_relic(
         &self,
@@ -302,11 +305,11 @@ impl CopalArchive {
         let base = self.base.clone();
         let transport = self.transport.clone();
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let first_by = (number == 1).then(|| owner.bytes().chain([0u8]));
         for b in workspace
             .bytes()
             .chain([0u8])
-            .chain(owner.bytes())
-            .chain([0u8])
+            .chain(first_by.into_iter().flatten())
             .chain(slug.bytes())
             .chain([0u8])
             .chain(number.to_string().into_bytes())
