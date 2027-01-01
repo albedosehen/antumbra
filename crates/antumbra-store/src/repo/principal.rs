@@ -101,6 +101,37 @@ pub async fn provision(store: &Store, tenant: &TenantId, user: &UserId) -> Resul
     store.put(TABLE, key(tenant, user).as_str(), &row).await
 }
 
+/// Create the principal of a limited token: a guest, who sees its own
+/// compartments and those shared with it, and not the workspace's shared pool
+/// or hive. Idempotent.
+///
+/// A guest is a user of its own. A pair that is already a member is refused,
+/// since the token would read everything that member can, and so is a workspace
+/// with no one in it, whose first person is its owner.
+pub async fn provision_guest(store: &Store, tenant: &TenantId, user: &UserId) -> Result<()> {
+    if user.is_system() {
+        return Err(AntumbraError::rejected("a system identity is no guest"));
+    }
+    if row_of(store, tenant, user).await?.is_none() {
+        if people(store, tenant).await?.is_empty() {
+            return Err(AntumbraError::rejected(
+                "a limited token needs a workspace that someone is in already",
+            ));
+        }
+        provision(store, tenant, user).await?;
+        set(store, tenant, user, json!({ "guest": true })).await?;
+    }
+    match row_of(store, tenant, user).await? {
+        Some(row) if row.removed() => Err(AntumbraError::rejected(
+            "you were removed from this workspace; ask one of its admins to let you back in",
+        )),
+        Some(row) if row.guest == Some(true) => Ok(()),
+        _ => Err(AntumbraError::rejected(
+            "this user is a member already; a limited token needs a user of its own",
+        )),
+    }
+}
+
 /// A principal's row, as far as membership reads it. A row from before roles
 /// has none of the optional fields.
 #[derive(Deserialize)]
@@ -112,6 +143,8 @@ struct Row {
     joined_at: Option<String>,
     #[serde(default)]
     status: Option<String>,
+    #[serde(default)]
+    guest: Option<bool>,
 }
 
 impl Row {
@@ -140,7 +173,7 @@ fn pair(tenant: &TenantId, user: &UserId) -> std::collections::BTreeMap<String, 
 async fn row_of(store: &Store, tenant: &TenantId, user: &UserId) -> Result<Option<Row>> {
     let rows: Vec<Row> = store
         .query_rows(
-            &format!("SELECT user, role, joined_at, status FROM {TABLE} WHERE tenant = $tenant AND user = $user"),
+            &format!("SELECT user, role, joined_at, status, guest FROM {TABLE} WHERE tenant = $tenant AND user = $user"),
             pair(tenant, user),
         )
         .await?;

@@ -130,6 +130,8 @@ docker compose -f docker/docker-compose.yml run --rm antumbra-mcp \
 
 Copy the printed JWT; it is your `ANTUMBRA_TOKEN`. `--operator` makes it this server's operator's: the console then also shows the substrate (shadows, boundaries, the loop) and may act on it. Leave it out for anyone else's token.
 
+For a phone or an app, mint a limited token instead: `--mint-token --only recall_memories,store_memory --user user:my-phone`. It calls those tools and nothing else, and sees only what is stored with it or in compartments shared with `user:my-phone` (`share_compartment`).
+
 A user id names one user in one workspace. The server refuses a token whose user already belongs to another workspace, so give each workspace's users their own ids (`user:default` here). The GitHub App's `user:github` is the one exception: it acts in every workspace it is installed in.
 
 ### 6. Open the console and CLI

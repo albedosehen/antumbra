@@ -84,6 +84,7 @@ impl McpServer {
             profile: None,
             session: None,
             shared_bind: None,
+            limited: false,
             decider: None,
             steward: Arc::new(Steward::default()),
             seen: Arc::default(),
@@ -183,6 +184,15 @@ impl McpServer {
             Some(serves) => serves.within(asked),
             None => asked.clone(),
         }));
+        call
+    }
+
+    /// This server for one request with a limited token: what it serves, cut
+    /// down to the tools the token names, and with nothing exempt.
+    #[must_use]
+    pub fn limited_to(&self, only: &Limited) -> Self {
+        let mut call = self.given_only(&only.0);
+        call.limited = true;
         call
     }
 
@@ -594,7 +604,7 @@ impl McpServer {
     ) -> Result<serde_json::Value, ErrorData> {
         // A turn's end is reported by the client's hook, not called by an
         // agent, so no tool profile narrows it away.
-        if name != "observe_turn" {
+        if self.limited || name != "observe_turn" {
             self.check_profile(name)?;
         }
         self.keep_session().await?;
@@ -705,11 +715,15 @@ impl ServerHandler for McpServer {
             .protocol_version()
             .is_some_and(|version| version >= rmcp::model::ProtocolVersion::V_2026_07_28);
         // What the connection asked to be given, read for each request.
-        let asked = context
-            .extensions
-            .get::<axum::http::request::Parts>()
+        let parts = context.extensions.get::<axum::http::request::Parts>();
+        let asked = parts
             .and_then(|parts| crate::http::caller_tools(&parts.headers))
             .map(|asked| self.given_only(&asked));
+        // What its token limits it to, over what it asked.
+        let limited = parts
+            .and_then(|parts| parts.extensions.get::<Limited>())
+            .map(|only| asked.as_ref().unwrap_or(self).limited_to(only));
+        let asked = limited.or(asked);
         Ok(rmcp::model::ListToolsResult {
             result_type: Some(rmcp::model::ResultType::COMPLETE),
             tools: asked.as_ref().unwrap_or(self).advertised_tools(),
@@ -759,6 +773,10 @@ impl ServerHandler for McpServer {
             .and_then(|parts| crate::http::caller_tools(&parts.headers))
             .map(|asked| server.given_only(&asked));
         let server = given_only.as_ref().unwrap_or(server);
+        let limited = parts
+            .and_then(|parts| parts.extensions.get::<Limited>())
+            .map(|only| server.limited_to(only));
+        let server = limited.as_ref().unwrap_or(server);
         let span = crate::telemetry::tool_span(
             &request.name,
             Self::is_tool(&request.name),

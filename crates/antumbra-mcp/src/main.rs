@@ -226,6 +226,18 @@ struct Cli {
     /// whoever runs this server, never for a workspace's ordinary members.
     #[arg(long, requires = "mint_token")]
     operator: bool,
+    /// With `--mint-token`: the token may call only these tools, named as
+    /// `--tools` names them, and use no other route. Its user is a guest, who
+    /// sees only its own compartments and those shared with it, so `--user` is
+    /// one that no person has. For a phone or an app that should not hold a
+    /// token to everything.
+    #[arg(
+        long,
+        requires = "mint_token",
+        conflicts_with = "operator",
+        value_name = "TOOLS"
+    )]
+    only: Option<String>,
     /// Validity, in days, of a `--mint-token` token.
     #[arg(long, default_value_t = 365)]
     token_ttl_days: u64,
@@ -793,6 +805,17 @@ async fn run() -> Result<()> {
         // A token minted under a weak secret is one anyone can mint.
         validate_jwt_secret(secret)?;
         let ttl = std::time::Duration::from_secs(cli.token_ttl_days * 24 * 60 * 60);
+        if let Some(spec) = &cli.only {
+            let known = server::McpServer::all_tool_names();
+            let tools = profile::ToolProfile::parse(spec, &known)?
+                .ok_or_else(|| anyhow::anyhow!("--only names some tools, and `all` is no limit"))?;
+            let tools: Vec<String> = tools.names().map(String::from).collect();
+            println!(
+                "{}",
+                auth::mint_hs256_limited(secret.as_bytes(), &cli.tenant, &cli.user, ttl, &tools)?
+            );
+            return Ok(());
+        }
         let mint = if cli.operator {
             auth::mint_hs256_operator
         } else {

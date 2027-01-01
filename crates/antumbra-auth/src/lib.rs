@@ -40,6 +40,20 @@ pub struct Access {
     /// operator token and a plain one for the same user share a server and the
     /// role is checked on each request.
     pub operator: bool,
+    /// Minted with `--only`: the tools this token may call, and nothing else
+    /// on the server. `None` is a full token. Whoever reads an [`Access`] has
+    /// to heed it; what hands out an [`Identity`] alone refuses such a token.
+    pub only: Option<Vec<String>>,
+}
+
+impl Access {
+    /// This access, when it is not limited to some tools.
+    pub fn whole(self) -> Result<Self, AuthError> {
+        if self.only.is_some() {
+            return Err(AuthError::Invalid("a limited token".into()));
+        }
+        Ok(self)
+    }
 }
 
 /// The claims the server requires. `tenant` and `user` become `$auth`; `exp` is
@@ -57,6 +71,8 @@ struct Claims {
     /// short of rotating the key.
     #[serde(default)]
     jti: Option<String>,
+    #[serde(default)]
+    only: Option<Vec<String>>,
     exp: u64,
 }
 
@@ -77,6 +93,8 @@ struct MintClaims<'a> {
     aud: Option<&'a str>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     operator: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    only: Option<&'a [String]>,
 }
 
 impl<'a> MintClaims<'a> {
@@ -90,6 +108,7 @@ impl<'a> MintClaims<'a> {
             jti: uuid::Uuid::new_v4().simple().to_string(),
             aud,
             operator: false,
+            only: None,
         }
     }
 }
@@ -124,6 +143,27 @@ pub fn mint_hs256_operator(
         secret,
         MintClaims {
             operator: true,
+            ..MintClaims::new(tenant, user, ttl, None)
+        },
+    )
+}
+
+/// [`mint_hs256`] for a device that should reach little: the token may call
+/// the tools named in `only` and use no other route ([`Access::only`]).
+pub fn mint_hs256_limited(
+    secret: &[u8],
+    tenant: &str,
+    user: &str,
+    ttl: std::time::Duration,
+    only: &[String],
+) -> Result<String, AuthError> {
+    if only.is_empty() {
+        return Err(AuthError::Invalid("a limited token names its tools".into()));
+    }
+    sign_hs256(
+        secret,
+        MintClaims {
+            only: Some(only),
             ..MintClaims::new(tenant, user, ttl, None)
         },
     )
@@ -232,9 +272,10 @@ impl JwtVerifier {
         self
     }
 
-    /// Verify a raw token string and return its identity.
+    /// Verify a raw token string and return its identity. A limited token is
+    /// refused: the identity alone would not say that it is one.
     pub fn verify(&self, token: &str) -> Result<Identity, AuthError> {
-        self.verify_access(token).map(|a| a.identity)
+        self.verify_access(token)?.whole().map(|a| a.identity)
     }
 
     /// Verify a raw token string and return its identity and role.
@@ -253,13 +294,16 @@ impl JwtVerifier {
             jti: c.jti,
             expires_at: c.exp,
             operator: c.operator,
+            only: c.only,
         })
     }
 
     /// Extract and verify from an `Authorization` header value
     /// (`Bearer <jwt>`, case-insensitive scheme).
     pub fn verify_header(&self, header: Option<&str>) -> Result<Identity, AuthError> {
-        self.verify_header_access(header).map(|a| a.identity)
+        self.verify_header_access(header)?
+            .whole()
+            .map(|a| a.identity)
     }
 
     /// [`Self::verify_header`], with the token's role.
@@ -318,6 +362,23 @@ mod tests {
                 user: "user:a".into()
             }
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_limited_token_is_never_taken_for_an_identity() -> Result<()> {
+        let v = JwtVerifier::hs256(SECRET);
+        let ttl = std::time::Duration::from_secs(60);
+        let only = ["recall_memories".to_string()];
+        let limited = mint_hs256_limited(SECRET, "ws:1", "user:phone", ttl, &only)?;
+        assert!(v.verify(&limited).is_err());
+        assert!(v.verify_header(Some(&format!("Bearer {limited}"))).is_err());
+        assert_eq!(v.verify_access(&limited)?.only.as_deref(), Some(&only[..]));
+        assert!(mint_hs256_limited(SECRET, "ws:1", "user:phone", ttl, &[]).is_err());
+        assert!(v
+            .verify_access(&mint_hs256(SECRET, "ws:1", "user:a", ttl)?)?
+            .only
+            .is_none());
         Ok(())
     }
 

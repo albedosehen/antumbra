@@ -192,7 +192,9 @@ pub(crate) const OWN_COMPARTMENT: &str =
     r"type::record('compartment', string::replace(compartment, /[:\/\\| ]/, '_'))";
 
 /// What a session may read without the hive: the shared pool, its own
-/// compartments, and the ones granted to it.
+/// compartments, and the ones granted to it. A guest, who came with a limited
+/// token ([`crate::repo::principal::provision_guest`]), has neither the shared
+/// pool nor the hive.
 ///
 /// Its own compartment is read off the row's compartment record rather than
 /// asked as `compartment IN (SELECT VALUE key FROM compartment WHERE owner =
@@ -206,7 +208,7 @@ pub(crate) const OWN_COMPARTMENT: &str =
 /// 264 for a rule that checks the tenant alone, with the same rows seen.
 fn memory_select_without_hive() -> String {
     format!(
-        "tenant_id = $auth.tenant AND (compartment = NONE \
+        "tenant_id = $auth.tenant AND ((compartment = NONE AND $auth.guest != true) \
          OR ({OWN_COMPARTMENT}.owner = $auth.user AND {OWN_COMPARTMENT}.deleted_at IS NONE) \
          OR compartment IN ({})",
         granted_compartments("$auth.tenant", "$auth.user")
@@ -222,7 +224,7 @@ fn memory_select_without_hive() -> String {
 /// every recall in the system.
 pub(crate) fn memory_select_rule() -> String {
     format!(
-        "{} OR {})",
+        "{} OR ({} AND $auth.guest != true))",
         memory_select_without_hive(),
         hive_visible_rule()
     )
@@ -235,7 +237,7 @@ pub(crate) fn memory_select_rule() -> String {
 /// check the tenant, letting any tenant member inject a memory into another user's
 /// private compartment (which the owner would then see as their own). This mirrors
 /// `EDGE_LINK_RULE` for the write side of the graph (the dual of `GRANT_PERMS`).
-const MEMORY_WRITE_RULE: &str = "tenant_id = $auth.tenant AND (compartment = NONE \
+const MEMORY_WRITE_RULE: &str = "tenant_id = $auth.tenant AND ((compartment = NONE AND $auth.guest != true) \
      OR compartment IN (SELECT VALUE key FROM compartment WHERE tenant_id = $auth.tenant AND owner = $auth.user AND deleted_at IS NONE) \
      OR compartment IN (SELECT VALUE compartment FROM grant WHERE tenant_id = $auth.tenant AND grantee = $auth.user AND capability = 'link' AND deleted_at IS NONE))";
 
@@ -1005,7 +1007,7 @@ mod tests {
     /// lists share with it, and reads exactly as it did written out whole.
     #[test]
     fn the_read_rule_is_unchanged_by_sharing_its_subqueries() -> Result<()> {
-        let before = r"tenant_id = $auth.tenant AND (compartment = NONE OR (type::record('compartment', string::replace(compartment, /[:\/\\| ]/, '_')).owner = $auth.user AND type::record('compartment', string::replace(compartment, /[:\/\\| ]/, '_')).deleted_at IS NONE) OR compartment IN (SELECT VALUE compartment FROM grant WHERE tenant_id = $auth.tenant AND grantee = $auth.user AND deleted_at IS NONE) OR compartment IN (SELECT VALUE subject_id FROM hive_offer WHERE tenant_id = $auth.tenant AND subject_kind = 'compartment' AND status = 'accepted' AND offered_by IN (SELECT VALUE user FROM hive_membership WHERE tenant_id = $auth.tenant AND opted_in = true) AND $auth.tenant IN (SELECT VALUE tenant_id FROM hive WHERE enabled = true)))";
+        let before = r"tenant_id = $auth.tenant AND ((compartment = NONE AND $auth.guest != true) OR (type::record('compartment', string::replace(compartment, /[:\/\\| ]/, '_')).owner = $auth.user AND type::record('compartment', string::replace(compartment, /[:\/\\| ]/, '_')).deleted_at IS NONE) OR compartment IN (SELECT VALUE compartment FROM grant WHERE tenant_id = $auth.tenant AND grantee = $auth.user AND deleted_at IS NONE) OR (compartment IN (SELECT VALUE subject_id FROM hive_offer WHERE tenant_id = $auth.tenant AND subject_kind = 'compartment' AND status = 'accepted' AND offered_by IN (SELECT VALUE user FROM hive_membership WHERE tenant_id = $auth.tenant AND opted_in = true) AND $auth.tenant IN (SELECT VALUE tenant_id FROM hive WHERE enabled = true)) AND $auth.guest != true))";
         assert_eq!(memory_select_rule(), before);
         assert!(before.contains(&granted_compartments("$auth.tenant", "$auth.user")));
         assert!(before.contains(&hive_compartments("$auth.tenant")));

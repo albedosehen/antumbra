@@ -58,6 +58,7 @@ async fn state(github: Option<GithubConfig>) -> anyhow::Result<Arc<HttpState>> {
         members_only: false,
         control_plane: None,
         join_minute: std::sync::Mutex::new((std::time::Instant::now(), 0)),
+        guests: Mutex::default(),
         limits: Limits::default(),
         sessions: Mutex::new(Bounded::new(MAX_SESSIONS)),
         servers: Mutex::new(Bounded::new(MAX_SESSIONS)),
