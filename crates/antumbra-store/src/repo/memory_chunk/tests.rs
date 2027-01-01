@@ -361,7 +361,7 @@ async fn a_member_who_reads_little_is_searched_exactly_and_sees_only_what_it_may
 
     store.signin(&tenant, &member).await?;
     assert_eq!(store.session_user(), Some(member.clone()));
-    let readable = readable_compartments(&store, &tenant, &member).await?;
+    let readable = readable_compartments(&store, &tenant, &of(&member, false)).await?;
     assert_eq!(
         readable,
         ["comp:member", "comp:owner-granted", "comp:owner-hive"]
@@ -384,7 +384,19 @@ async fn a_member_who_reads_little_is_searched_exactly_and_sees_only_what_it_may
     assert!(!walks(&walk_key(&tenant, &member, &readable)));
     // The list decides what is cheap to read, never what is visible.
     let forged = vec!["comp:owner-private".to_string()];
-    let Some(read) = exact(&store, &tenant, &axis(10), 20, None, &forged, long, 100).await? else {
+    let Some(read) = exact(
+        &store,
+        &tenant,
+        &axis(10),
+        20,
+        None,
+        true,
+        &forged,
+        long,
+        100,
+    )
+    .await?
+    else {
         anyhow::bail!("an exact search over one compartment is within the cap");
     };
     assert!(read.iter().all(|(m, _)| m != "memory:private"), "{read:?}");
@@ -393,7 +405,7 @@ async fn a_member_who_reads_little_is_searched_exactly_and_sees_only_what_it_may
     let key = walk_key(
         &tenant,
         &owner,
-        &readable_compartments(&store, &tenant, &owner).await?,
+        &readable_compartments(&store, &tenant, &of(&owner, false)).await?,
     );
     assert!(!walks(&key));
     let walked = search(&store, &tenant, &axis(10), 5, None, long, 4).await?;
@@ -408,6 +420,112 @@ async fn a_member_who_reads_little_is_searched_exactly_and_sees_only_what_it_may
         store.session_user(),
         None,
         "the owner view searches by the walk"
+    );
+    Ok(())
+}
+
+fn of(user: &UserId, guest: bool) -> Session {
+    Session {
+        user: user.clone(),
+        guest,
+    }
+}
+
+/// A guest's search reads the compartments granted to it and its own, and
+/// neither the shared pool nor what the hive offers: the engine would run the
+/// read rule on every piece of both to find none, and the timeout would pass
+/// before the granted compartments were searched.
+#[tokio::test]
+async fn a_guest_is_searched_only_where_it_may_read() -> anyhow::Result<()> {
+    use crate::repo::{compartment, hive, principal};
+    use antumbra_core::{
+        Capability, Compartment, Grant, Hive, HiveMembership, HiveOffer, OfferStatus, OfferedKind,
+    };
+    let store = crate::testing::mem_store().await?;
+    let tenant = TenantId::new("ws:guest");
+    let (owner, guest) = (UserId::new("user:owner"), UserId::new("user:phone"));
+    crate::testing::members(&store, &tenant, &[&owner]).await?;
+    principal::provision_guest(&store, &tenant, &guest).await?;
+    let now = chrono::Utc::now();
+    for (id, who) in [
+        ("comp:hive", &owner),
+        ("comp:lent", &owner),
+        ("comp:phone", &guest),
+    ] {
+        let c = Compartment::new(
+            CompartmentId::new(id),
+            tenant.clone(),
+            who.clone(),
+            "c",
+            now,
+        );
+        compartment::create(&store, &c).await?;
+    }
+    compartment::grant(
+        &store,
+        &Grant {
+            tenant: tenant.clone(),
+            compartment: CompartmentId::new("comp:lent"),
+            grantee: guest.clone(),
+            capability: Capability::Reference,
+            granted_by: owner.clone(),
+            created_at: now,
+            updated_at: now,
+            deleted_at: None,
+        },
+    )
+    .await?;
+    hive::set_enabled(&store, &Hive::new(tenant.clone(), true, now)).await?;
+    hive::set_membership(
+        &store,
+        &HiveMembership::new(tenant.clone(), owner.clone(), true, now),
+    )
+    .await?;
+    let mut offer = HiveOffer::new(
+        tenant.clone(),
+        OfferedKind::Compartment,
+        "comp:hive",
+        owner.clone(),
+        now,
+    );
+    offer.status = OfferStatus::Accepted;
+    hive::offer(&store, &offer).await?;
+    for (id, place, at) in [
+        ("memory:hive", Some("comp:hive"), 10),
+        ("memory:lent", Some("comp:lent"), 20),
+        ("memory:mine", Some("comp:phone"), 30),
+        ("memory:pool", None, 40),
+    ] {
+        let mut m = memory(id, "ws:guest", "a long memory", axis(at));
+        if let Some(c) = place {
+            m = m.in_compartment(CompartmentId::new(c));
+        }
+        replace(&store, &m, "hash", vec![axis(at), axis(at + 1)]).await?;
+    }
+
+    store.signin_as(&tenant, &guest, true).await?;
+    assert_eq!(store.session(), Some(of(&guest, true)));
+    assert_eq!(
+        readable_compartments(&store, &tenant, &of(&guest, true)).await?,
+        ["comp:lent", "comp:phone"],
+        "not what the hive offers"
+    );
+    let found = nearest_scored(&store, &tenant, &axis(21), 5, None).await?;
+    assert_eq!(found[0], ("memory:lent".to_string(), 1.0));
+    let mut seen: Vec<&str> = found.iter().map(|(m, _)| m.as_str()).collect();
+    seen.sort_unstable();
+    seen.dedup();
+    assert_eq!(seen, ["memory:lent", "memory:mine"]);
+
+    // The mark decides what is searched, never what is visible: without it a
+    // guest still sees only what the read rule allows.
+    store.signin(&tenant, &guest).await?;
+    let plain = nearest_scored(&store, &tenant, &axis(21), 5, None).await?;
+    assert!(
+        plain
+            .iter()
+            .all(|(m, _)| m != "memory:hive" && m != "memory:pool"),
+        "{plain:?}"
     );
     Ok(())
 }

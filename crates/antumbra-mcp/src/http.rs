@@ -965,7 +965,7 @@ impl HttpState {
         // connection on a remote (signed in once, reused, no per-request lock), or
         // the shared `store` on embedded (a request signs it in per call; `bind`).
         let (conn, keeper) = self
-            .serving_conn(identity, &tenant, &user)
+            .serving_conn(identity, &tenant, &user, guest)
             .instrument(crate::telemetry::session_stage("session connect"))
             .await?;
         let mut mcp = McpServer::new(
@@ -1018,6 +1018,7 @@ impl HttpState {
         identity: &Identity,
         tenant: &TenantId,
         user: &UserId,
+        guest: bool,
     ) -> Result<(Store, Option<Arc<crate::session::SessionKeeper>>)> {
         let (url, conns) = match &self.serving {
             Serving::Shared(conn) => return Ok((Store::clone(conn), None)),
@@ -1032,7 +1033,7 @@ impl HttpState {
         let conn = crate::connect_serving(url).await?;
         let mut attempt = 0u64;
         loop {
-            conn.signin(tenant, user).await?;
+            conn.signin_as(tenant, user, guest).await?;
             match warmup_probe(&conn, tenant).await {
                 Ok(()) => break,
                 Err(e) if attempt < 3 && is_cold_auth_race_msg(&e.to_string()) => {
@@ -1042,7 +1043,8 @@ impl HttpState {
                 Err(e) => return Err(e),
             }
         }
-        let keeper = crate::session::SessionKeeper::new(conn.clone(), tenant.clone(), user.clone());
+        let keeper =
+            crate::session::SessionKeeper::new(conn.clone(), tenant.clone(), user.clone(), guest);
         conns.lock().await.insert(identity.clone(), keeper.clone());
         Ok((conn, Some(keeper)))
     }

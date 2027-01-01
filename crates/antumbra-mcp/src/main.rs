@@ -539,7 +539,7 @@ async fn build_session(
     let serve = build_serve(&store, &host, &recipe, serve_quant, serve_ahead).await?;
     // The process outlives the record session, so a keeper re-signs the
     // connection in before it expires (checked at every tool call).
-    let keeper = session::SessionKeeper::new(store.clone(), tenant.clone(), user.clone());
+    let keeper = session::SessionKeeper::new(store.clone(), tenant.clone(), user.clone(), false);
     Ok(McpServer::new(
         store,
         embedder,
