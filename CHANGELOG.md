@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.6.2 - 2027-01-01
+
+A phone or an app can be given a token that opens a few tools and only the memories shared with it, in place of one that opens everything.
+
+### Before you upgrade
+
+- **Upgrade the server, and every other program that opens its database, before you give out a limited token.** A server from before this release ignores the limit, and an older program that opens the database puts the old read rule back, under which a limited token's user sees the workspace's shared pool (#631).
+- **Look for user ids in one workspace that differ only in `:`, `/`, `\`, `|`, a space or `_`.** Two such users shared one default compartment, and each took it from the other. Whoever holds it at the upgrade keeps it, and the other is refused. Check that it is the right one (#629).
+- **A relic whose first publish failed before the upgrade** may be refused at its slug; publish it at another (#629).
+- **The next deploy recreates copal's database container**, because its command changed. Its data stays as it is (#628).
+
+### Server
+
+- **Limited tokens.** `antumbra-mcp --mint-token --only recall_memories,store_memory --user user:my-phone` mints a token that calls the tools it names and is refused everywhere else. Its user is a guest: it sees what it stored and the compartments shared with it, and not the workspace's shared pool or hive. It needs a user of its own; one for a user who is a member already is refused. A guest holds no role, and the dashboard and `/members` mark it (#631).
+- **`COPAL_SURREAL_IMAGE`** in `docker/.env` chooses the image of copal's SurrealDB, as `ANTUMBRA_SURREAL_IMAGE` does for the memory store. Unset, it stays 3.2.4. `docker/README.md` has the steps for moving that database to SurrealDB 4 (#628).
+
+### Fixes
+
+- **Publishing a relic at a slug held by a page you cannot see** replaced that page's first version in copal before the publish was refused. It is refused now with the page untouched (#629).
+- **A user id that differs from another only in `:`, `/`, `\`, `|`, a space or `_`** (`user_a` beside `user:a`) took over that user's default compartment. It is refused (#629).
+
+### Dependencies
+
+- **`zbus` 5.19.3 and `zvariant` 5.15.3**, for RUSTSEC-2026-0724, -0740, -0741 and -0752 (#630).
+- **`ammonia` 4.2.9**, for RUSTSEC-2026-0756, a panic in the HTML sanitizer SurrealDB carries (#634).
+
+### Known limits
+
+- **A server started with `--members-only`** refuses a limited token whose user is not in the workspace yet.
+- 0.6.1's other limits stand.
+
 ## 0.6.1 - 2026-12-26
 
 Antumbra connects a seventh coding agent, Google's Antigravity, and every memory, behavior and handoff now says which agent it was written through. A deployment that moved its database to SurrealDB 4 can name that in one durable place.
