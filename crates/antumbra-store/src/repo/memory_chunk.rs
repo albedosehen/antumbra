@@ -24,7 +24,7 @@ use crate::error::map;
 use crate::knn::search_effort;
 use crate::repo::memory;
 use crate::schema;
-use crate::store::Store;
+use crate::store::{Session, Store};
 
 const TABLE: &str = crate::tables::MEMORY_CHUNK;
 const MEMORY: &str = crate::tables::MEMORY;
@@ -319,12 +319,20 @@ async fn search(
         return Ok(Vec::new());
     }
     let rows = k.saturating_mul(ROWS_PER_MEMORY).clamp(k, MAX_ROWS);
-    if let Some(user) = store.session_user() {
-        let readable = readable_compartments(store, tenant, &user).await?;
-        let key = walk_key(tenant, &user, &readable);
+    if let Some(session) = store.session() {
+        let readable = readable_compartments(store, tenant, &session).await?;
+        let key = walk_key(tenant, &session.user, &readable);
         if !walks(&key) {
             match exact(
-                store, tenant, vector, rows, network, &readable, timeout, exact_max,
+                store,
+                tenant,
+                vector,
+                rows,
+                network,
+                !session.guest,
+                &readable,
+                timeout,
+                exact_max,
             )
             .await?
             {
@@ -415,13 +423,17 @@ async fn walk(
     Ok(pieces)
 }
 
-/// The exact search: every piece of the shared pool and of `readable`, scored
-/// by cosine here and cut to the `rows` nearest. `None` when there are more
+/// The exact search: every piece of `readable`, and of the shared pool where
+/// `pool` says to, scored by cosine here and cut to the `rows` nearest. `None` when there are more
 /// than `max` of them, for the walk to search instead.
 ///
 /// The shared pool and the compartments are read by two queries: OR'd
 /// together the planner reads the whole workspace and filters it, and an
 /// empty list read alone does the same, so it is not read at all.
+///
+/// A guest reads no shared pool, and the engine would run the read rule on
+/// every piece of it to find none: `LIMIT` counts the pieces that pass. That
+/// took the whole timeout, and the compartments were never searched.
 #[allow(clippy::too_many_arguments)]
 async fn exact(
     store: &Store,
@@ -429,6 +441,7 @@ async fn exact(
     vector: &[f32],
     rows: usize,
     network: Option<MemoryNetwork>,
+    pool: bool,
     readable: &[String],
     timeout: Duration,
     max: usize,
@@ -453,16 +466,20 @@ async fn exact(
         score: Option<f64>,
     }
     let mut vars = search_vars(tenant, vector, network);
-    let Some(mut hits) = bounded::<Scored>(
-        store,
-        &select("compartment = NONE", max + 1),
-        vars.clone(),
-        timeout,
-    )
-    .await?
-    else {
-        return Ok(Some(Vec::new()));
-    };
+    let mut hits = Vec::new();
+    if pool {
+        let Some(shared) = bounded::<Scored>(
+            store,
+            &select("compartment = NONE", max + 1),
+            vars.clone(),
+            timeout,
+        )
+        .await?
+        else {
+            return Ok(Some(Vec::new()));
+        };
+        hits = shared;
+    }
     if hits.len() > max {
         return Ok(None);
     }
@@ -493,26 +510,31 @@ async fn exact(
     Ok(Some(pieces))
 }
 
-/// The compartments `user` can read in `tenant` beside the shared pool: those
-/// it owns, those granted to it, and those offered to an enabled hive. The
-/// read rule's own branches, as lists, from the same text
+/// The compartments a session can read in `tenant` beside the shared pool:
+/// those its user owns, those granted to it, and, unless it is a guest, those
+/// offered to an enabled hive. The read rule's own branches, as lists, from
+/// the same text
 /// (`schema::{owned,granted,hive}_compartments`). The user is bound, not read
 /// from `$auth`: outside a permission clause a record session cannot read its
 /// own principal.
 pub(crate) async fn readable_compartments(
     store: &Store,
     tenant: &TenantId,
-    user: &UserId,
+    session: &Session,
 ) -> Result<Vec<String>> {
+    let hive = if session.guest {
+        "[]".to_string()
+    } else {
+        format!("({})", schema::hive_compartments("$tenant"))
+    };
     let surql = format!(
-        "RETURN array::union(array::union(({}), ({})), ({}))",
+        "RETURN array::union(array::union(({}), ({})), {hive})",
         schema::owned_compartments("$tenant", "$user"),
         schema::granted_compartments("$tenant", "$user"),
-        schema::hive_compartments("$tenant"),
     );
     let vars = BTreeMap::from([
         ("tenant".to_string(), json!(tenant.as_str())),
-        ("user".to_string(), json!(user.as_str())),
+        ("user".to_string(), json!(session.user.as_str())),
     ]);
     let mut list: Vec<String> = store.query_rows(&surql, vars).await?;
     list.sort();

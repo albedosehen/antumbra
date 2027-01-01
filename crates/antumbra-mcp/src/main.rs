@@ -532,14 +532,14 @@ async fn build_session(
     let store = connect(url, db).await?;
     let default_compartment = provision_identity(&store, &tenant, &user).await?;
     let guest = principal::is_guest(&store, &tenant, &user).await?;
-    store.signin(&tenant, &user).await?;
+    store.signin_as(&tenant, &user, guest).await?;
     register_node(&store, &tenant, &user, &host).await;
     // The `answer` tool serves through the routed expert. Build the engine from
     // the session's visible population (one connection; embedded is single-writer).
     let serve = build_serve(&store, &host, &recipe, serve_quant, serve_ahead).await?;
     // The process outlives the record session, so a keeper re-signs the
     // connection in before it expires (checked at every tool call).
-    let keeper = session::SessionKeeper::new(store.clone(), tenant.clone(), user.clone());
+    let keeper = session::SessionKeeper::new(store.clone(), tenant.clone(), user.clone(), guest);
     Ok(McpServer::new(
         store,
         embedder,

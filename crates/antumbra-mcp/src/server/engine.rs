@@ -301,7 +301,7 @@ impl McpServer {
         };
         let guard = lock.clone().lock_owned().await;
         self.store
-            .signin(&self.tenant, &self.user)
+            .signin_as(&self.tenant, &self.user, self.guest)
             .await
             .map_err(|e| ErrorData::internal_error(format!("signin failed: {e}"), None))?;
         Ok(Some(guard))
@@ -833,7 +833,11 @@ impl ServerHandler for McpServer {
         // ([`Self::bound`]), and a signin here, off the lock, could land
         // between another identity's signin and its tool.
         if self.shared_bind.is_none() {
-            if let Err(e) = self.store.signin(&self.tenant, &self.user).await {
+            if let Err(e) = self
+                .store
+                .signin_as(&self.tenant, &self.user, self.guest)
+                .await
+            {
                 eprintln!(
                     "antumbra-mcp: session signin failed for {}/{}: {e}",
                     self.tenant.as_str(),
