@@ -7,6 +7,8 @@ A phone or an app can be given a token that opens a few tools and only the memor
 ### Before you upgrade
 
 - **Upgrade the server, and every other program that opens its database, before you give out a limited token.** A server from before this release ignores the limit, and an older program that opens the database puts the old read rule back, under which a limited token's user sees the workspace's shared pool (#631).
+- **Look for user ids in one workspace that differ only in `:`, `/`, `\`, `|`, a space or `_`.** Two such users shared one default compartment, and each took it from the other. Whoever holds it at the upgrade keeps it, and the other is refused. Check that it is the right one (#629).
+- **A relic whose first publish failed before the upgrade** may be refused at its slug; publish it at another (#629).
 - **The next deploy recreates copal's database container**, because its command changed. Its data stays as it is (#628).
 
 ### Server
