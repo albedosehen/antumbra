@@ -118,6 +118,7 @@ async fn state_bounded(
         members_only: false,
         control_plane: None,
         join_minute: std::sync::Mutex::new((std::time::Instant::now(), 0)),
+        guests: Mutex::default(),
         limits,
         sessions: Mutex::new(Bounded::new(MAX_SESSIONS)),
         servers: Mutex::new(Bounded::new(MAX_SESSIONS)),
@@ -2275,3 +2276,5 @@ async fn an_offered_compartment_is_the_workspaces_once_an_admin_accepts_it() -> 
     );
     Ok(())
 }
+
+mod limited_token;

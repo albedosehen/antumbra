@@ -134,6 +134,7 @@ async fn list(State(state): State<Arc<HttpState>>, req: Request<Body>) -> Respon
             json!({
                 "user": m.user.as_str(),
                 "role": m.role.as_str(),
+                "guest": m.guest,
                 "joined_at": m.joined_at.map(|at| at.to_rfc3339()),
                 "display": held.and_then(|p| p.display.clone()),
                 "has_image": held.is_some_and(|p| p.avatar.is_some()),
