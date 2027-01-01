@@ -85,7 +85,16 @@ pub struct Store {
     /// or `None` in the owner view. Shared by every clone, as the connection
     /// is. A record session cannot read its own principal, so a query that
     /// needs the user takes it from here.
-    session: std::sync::Arc<std::sync::RwLock<Option<UserId>>>,
+    session: std::sync::Arc<std::sync::RwLock<Option<Session>>>,
+}
+
+/// Who a connection is signed in as.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Session {
+    pub(crate) user: UserId,
+    /// Whether the user is a guest, as far as the caller that signed it in
+    /// said ([`Store::signin_as`]).
+    pub(crate) guest: bool,
 }
 
 impl Store {
@@ -191,23 +200,41 @@ impl Store {
     /// the row-level PERMISSIONS. Requires a provisioned principal. Root/owner
     /// sessions skip this and see across tenants.
     pub async fn signin(&self, tenant: &TenantId, user: &UserId) -> Result<()> {
+        self.signin_as(tenant, user, false).await
+    }
+
+    /// [`Store::signin`] for a user known to be a guest or not
+    /// ([`crate::repo::principal::is_guest`]), which the session cannot ask
+    /// for itself. It changes what is searched and never what is visible: a
+    /// guest's searches pass over the places a guest may not read, and the
+    /// engine applies the read rule to every row either way.
+    pub async fn signin_as(&self, tenant: &TenantId, user: &UserId, guest: bool) -> Result<()> {
         let creds = ScopeCredentials::new(&self.namespace, &self.database, TENANT_ACCESS)
             .with("tenant", tenant.as_str())
             .with("user", user.as_str());
         self.set_session(None);
         self.client.signin(&creds).await.map_err(map)?;
-        self.set_session(Some(user.clone()));
+        self.set_session(Some(Session {
+            user: user.clone(),
+            guest,
+        }));
         Ok(())
     }
 
-    /// The user this connection is signed in as, or `None` in the owner view.
-    pub(crate) fn session_user(&self) -> Option<UserId> {
+    /// Who this connection is signed in as, or `None` in the owner view.
+    pub(crate) fn session(&self) -> Option<Session> {
         self.session.read().ok().and_then(|s| s.clone())
     }
 
-    fn set_session(&self, user: Option<UserId>) {
+    /// The user this connection is signed in as, or `None` in the owner view.
+    #[cfg(test)]
+    pub(crate) fn session_user(&self) -> Option<UserId> {
+        self.session().map(|s| s.user)
+    }
+
+    fn set_session(&self, session: Option<Session>) {
         if let Ok(mut s) = self.session.write() {
-            *s = user;
+            *s = session;
         }
     }
 
