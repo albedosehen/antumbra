@@ -24,6 +24,7 @@ A phone or an app can be given a token that opens a few tools and only the memor
 ### Dependencies
 
 - **`zbus` 5.19.3 and `zvariant` 5.15.3**, for RUSTSEC-2026-0724, -0740, -0741 and -0752 (#630).
+- **`ammonia` 4.2.9**, for RUSTSEC-2026-0756, a panic in the HTML sanitizer SurrealDB carries (#634).
 
 ### Known limits
 
