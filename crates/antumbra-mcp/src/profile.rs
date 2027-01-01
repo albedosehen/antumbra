@@ -140,6 +140,14 @@ impl ToolProfile {
         (!allowed.is_empty()).then_some(Self { allowed })
     }
 
+    /// What a limited token names ([`antumbra_auth::Access::only`]). A name
+    /// this server does not have allows nothing, and no name does not mean all.
+    pub fn only(names: &[String]) -> Self {
+        Self {
+            allowed: names.iter().cloned().collect(),
+        }
+    }
+
     /// This profile cut down to what `asked` also holds. A connection can
     /// ask for less than its server serves and never for more.
     #[must_use]

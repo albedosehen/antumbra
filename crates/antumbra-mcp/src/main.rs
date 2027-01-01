@@ -226,6 +226,18 @@ struct Cli {
     /// whoever runs this server, never for a workspace's ordinary members.
     #[arg(long, requires = "mint_token")]
     operator: bool,
+    /// With `--mint-token`: the token may call only these tools, named as
+    /// `--tools` names them, and use no other route. Its user is a guest, who
+    /// sees only its own compartments and those shared with it, so `--user` is
+    /// one that no person has. For a phone or an app that should not hold a
+    /// token to everything.
+    #[arg(
+        long,
+        requires = "mint_token",
+        conflicts_with = "operator",
+        value_name = "TOOLS"
+    )]
+    only: Option<String>,
     /// Validity, in days, of a `--mint-token` token.
     #[arg(long, default_value_t = 365)]
     token_ttl_days: u64,
@@ -403,6 +415,32 @@ fn builtin_embedder() -> Result<Box<dyn Embedder>> {
     Err(antumbra_embed::args::NoEmbedder.into())
 }
 
+/// The id of a user's default (inbox) compartment.
+pub(crate) fn default_compartment_of(tenant: &TenantId, user: &UserId) -> CompartmentId {
+    CompartmentId::new(format!(
+        "comp:{}:{}:default",
+        tenant.as_str(),
+        user.as_str()
+    ))
+}
+
+/// Refuse a user whose default compartment would take another user's record
+/// (`user_a` beside `user:a`), before anything is written for them.
+pub(crate) async fn free_to_use(
+    store: &Store,
+    compartment: &CompartmentId,
+    user: &UserId,
+) -> Result<()> {
+    if compartment::is_taken(store, compartment).await? {
+        return Err(antumbra_core::AntumbraError::rejected(format!(
+            "user id {} is too close to one that exists; choose another",
+            user.as_str()
+        ))
+        .into());
+    }
+    Ok(())
+}
+
 /// Owner-side provisioning for an identity: ensure the principal exists and the
 /// user's default (inbox) compartment is present. Idempotent (safe across
 /// restarts). The caller must be in **owner mode** (not signed in as a tenant),
@@ -413,12 +451,9 @@ pub(crate) async fn provision_identity(
     tenant: &TenantId,
     user: &UserId,
 ) -> Result<CompartmentId> {
+    let default_compartment = default_compartment_of(tenant, user);
+    free_to_use(store, &default_compartment, user).await?;
     principal::provision(store, tenant, user).await?;
-    let default_compartment = CompartmentId::new(format!(
-        "comp:{}:{}:default",
-        tenant.as_str(),
-        user.as_str()
-    ));
     let exists = compartment::list_owned(store, tenant, user)
         .await?
         .iter()
@@ -496,6 +531,7 @@ async fn build_session(
 ) -> Result<McpServer> {
     let store = connect(url, db).await?;
     let default_compartment = provision_identity(&store, &tenant, &user).await?;
+    let guest = principal::is_guest(&store, &tenant, &user).await?;
     store.signin(&tenant, &user).await?;
     register_node(&store, &tenant, &user, &host).await;
     // The `answer` tool serves through the routed expert. Build the engine from
@@ -513,6 +549,7 @@ async fn build_session(
         default_compartment,
         serve,
     )
+    .for_guest(guest)
     .with_session_keeper(keeper))
 }
 
@@ -793,6 +830,17 @@ async fn run() -> Result<()> {
         // A token minted under a weak secret is one anyone can mint.
         validate_jwt_secret(secret)?;
         let ttl = std::time::Duration::from_secs(cli.token_ttl_days * 24 * 60 * 60);
+        if let Some(spec) = &cli.only {
+            let known = server::McpServer::all_tool_names();
+            let tools = profile::ToolProfile::parse(spec, &known)?
+                .ok_or_else(|| anyhow::anyhow!("--only names some tools, and `all` is no limit"))?;
+            let tools: Vec<String> = tools.names().map(String::from).collect();
+            println!(
+                "{}",
+                auth::mint_hs256_limited(secret.as_bytes(), &cli.tenant, &cli.user, ttl, &tools)?
+            );
+            return Ok(());
+        }
         let mint = if cli.operator {
             auth::mint_hs256_operator
         } else {

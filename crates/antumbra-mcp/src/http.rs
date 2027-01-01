@@ -294,6 +294,9 @@ struct HttpState {
     /// The minute the public join routes are counted in, and how many
     /// requests it has had ([`join::PUBLIC_PER_MINUTE`]).
     join_minute: std::sync::Mutex<(std::time::Instant, u32)>,
+    /// The identities of limited tokens that were found to be guests, so that
+    /// each is looked up once.
+    guests: Mutex<std::collections::HashSet<Identity>>,
     /// What one identity, one session and one connection may hold open.
     limits: Limits,
     /// One MCP service per identity (provisioned once), all sharing `store`,
@@ -405,6 +408,7 @@ pub async fn serve(
             .map(|url| url.trim().trim_end_matches('/').to_string())
             .filter(|url| !url.is_empty()),
         join_minute: std::sync::Mutex::new((std::time::Instant::now(), 0)),
+        guests: Mutex::default(),
         limits: Limits::default(),
         sessions: Mutex::new(Bounded::new(MAX_SESSIONS)),
         servers: Mutex::new(Bounded::new(MAX_SESSIONS)),
@@ -696,14 +700,26 @@ async fn handle(State(state): State<Arc<HttpState>>, mut req: Request<Body>) -> 
         .headers()
         .get(header::AUTHORIZATION)
         .and_then(|h| h.to_str().ok());
-    let identity = match state.identity_of(header_val) {
-        Ok(id) => id,
+    let access = match state.access_any(header_val) {
+        Ok(access) => access,
         Err(e) => {
             // Log the reason server-side; the client only ever sees a generic 401.
             eprintln!("antumbra-mcp: rejected request: {e}");
             return unauthorized();
         }
     };
+    let limit = match state.limit_of(&access).await {
+        Ok(limit) => limit,
+        Err(e) => return init_failed(&e),
+    };
+    let identity = access.identity;
+    if let Some(limit) = limit {
+        // The stream carries word of memories as they change, which is no tool.
+        if req.method() == axum::http::Method::GET {
+            return StatusCode::METHOD_NOT_ALLOWED.into_response();
+        }
+        req.extensions_mut().insert(limit);
+    }
 
     let sessions = match state.service_for(&identity).await {
         Ok(s) => s,
@@ -755,8 +771,8 @@ impl HttpState {
     /// on the denylist: a token on a lost or shared machine is ended by
     /// `antumbra revoke-token`, and every networked server refuses it within
     /// [`revocation::REFRESH`]. Every route that takes a token comes through
-    /// here or [`Self::identity_of`].
-    fn access_of(&self, header: Option<&str>) -> Result<Access, AuthError> {
+    /// here. What comes back may be limited to some tools ([`Access::only`]).
+    fn access_any(&self, header: Option<&str>) -> Result<Access, AuthError> {
         let access = self.verifier.verify_header_access(header)?;
         if let Some(jti) = &access.jti {
             // A poisoned lock holds a whole set: nothing writes it in two steps.
@@ -796,9 +812,46 @@ impl HttpState {
         }
     }
 
+    /// [`Self::access_any`], for a full token alone. A route that knows
+    /// nothing of limited tokens refuses them by asking here.
+    fn access_of(&self, header: Option<&str>) -> Result<Access, AuthError> {
+        self.access_any(header)?.whole()
+    }
+
     /// [`Self::access_of`], as the identity alone.
     fn identity_of(&self, header: Option<&str>) -> Result<Identity, AuthError> {
         self.access_of(header).map(|a| a.identity)
+    }
+
+    /// The tools a limited token may call, and its user made a guest
+    /// ([`antumbra_store::repo::principal::provision_guest`]); `None` for a
+    /// full token. Called before the identity's server is built, which would
+    /// make the user a member.
+    async fn limit_of(&self, access: &Access) -> Result<Option<crate::server::Limited>> {
+        let Some(only) = &access.only else {
+            return Ok(None);
+        };
+        let identity = &access.identity;
+        if !self.guests.lock().await.contains(identity) {
+            use antumbra_store::repo::principal;
+            let tenant = TenantId::new(&identity.tenant);
+            let user = UserId::new(&identity.user);
+            let _guard = self.auth.lock().await;
+            self.store.signin_root().await?;
+            if self.members_only && !principal::is_member(&self.store, &tenant, &user).await? {
+                return Err(antumbra_core::AntumbraError::rejected(
+                    "this server serves only members, and a limited token is none",
+                )
+                .into());
+            }
+            let inbox = crate::default_compartment_of(&tenant, &user);
+            crate::free_to_use(&self.store, &inbox, &user).await?;
+            principal::provision_guest(&self.store, &tenant, &user).await?;
+            self.guests.lock().await.insert(identity.clone());
+        }
+        Ok(Some(crate::server::Limited(
+            crate::profile::ToolProfile::only(only),
+        )))
     }
 
     /// Get (or first-time provision) the MCP service for an identity, with the
@@ -866,7 +919,7 @@ impl HttpState {
         // lock in owner mode so it never races a signed-in request. The wait
         // for the lock and the work done holding it are traced apart: a first
         // call held up behind the chunker or the keeper shows as the wait.
-        let (default_compartment, embedder) = {
+        let (default_compartment, guest, embedder) = {
             let _guard = self
                 .auth
                 .lock()
@@ -886,6 +939,8 @@ impl HttpState {
                     .into());
                 }
                 let dc = crate::provision_identity(&self.store, &tenant, &user).await?;
+                let guest =
+                    antumbra_store::repo::principal::is_guest(&self.store, &tenant, &user).await?;
                 // This machine is a node in that user's fabric. A hosted server is
                 // not "nobody's machine": the agent's recall and store really are
                 // happening here, and if this box can train then it is where that
@@ -901,7 +956,7 @@ impl HttpState {
                 crate::register_node(&self.store, &tenant, &user, &self.host).await;
                 // Resolve the workspace's embedder under the owner connection.
                 let emb = self.embedder_for(&tenant).await;
-                anyhow::Ok((dc, emb))
+                anyhow::Ok((dc, guest, emb))
             }
             .instrument(crate::telemetry::session_stage("session provision"))
             .await?
@@ -921,7 +976,8 @@ impl HttpState {
             self.host.clone(),
             default_compartment,
             self.serve.clone(),
-        );
+        )
+        .for_guest(guest);
         if let Some(keeper) = keeper {
             mcp = mcp.with_session_keeper(keeper);
         }
@@ -1233,13 +1289,18 @@ async fn handle_call(State(state): State<Arc<HttpState>>, req: Request<Body>) ->
         .headers()
         .get(header::AUTHORIZATION)
         .and_then(|h| h.to_str().ok());
-    let identity = match state.identity_of(header_val) {
-        Ok(id) => id,
+    let access = match state.access_any(header_val) {
+        Ok(access) => access,
         Err(e) => {
             eprintln!("antumbra-mcp: rejected /mcp/call: {e}");
             return unauthorized();
         }
     };
+    let limit = match state.limit_of(&access).await {
+        Ok(limit) => limit,
+        Err(e) => return init_failed(&e),
+    };
+    let identity = access.identity;
     // Read per request: the identity's server is shared by every machine that
     // holds its token.
     let device = caller_device(req.headers());
@@ -1278,6 +1339,10 @@ async fn handle_call(State(state): State<Arc<HttpState>>, req: Request<Body>) ->
     };
     let mcp = match asked {
         Some(asked) => mcp.given_only(&asked),
+        None => mcp,
+    };
+    let mcp = match limit {
+        Some(limit) => mcp.limited_to(&limit),
         None => mcp,
     };
     // Dispatch. The call binds its connection for itself: embedded, it takes

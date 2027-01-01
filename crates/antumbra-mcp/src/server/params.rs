@@ -344,7 +344,8 @@ pub(super) struct IngestDocumentParams {
     /// share that compartment with can recall it. Omit it for the workspace's
     /// shared pool, which every member of the workspace can recall: that is the
     /// right place for reference material, and the wrong place for anything
-    /// private.
+    /// private. A limited token's user has no shared pool: omitted there, the
+    /// document goes into that user's own space.
     #[serde(default)]
     pub(super) compartment: Option<String>,
 }

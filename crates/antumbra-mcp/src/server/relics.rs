@@ -385,6 +385,7 @@ impl McpServer {
         let stored = archive
             .put_relic(
                 self.tenant.as_str(),
+                self.user.as_str(),
                 &slug,
                 number,
                 &title,
@@ -394,7 +395,8 @@ impl McpServer {
             .await
             .map_err(|e| {
                 err(format!(
-                    "copal refused the page, nothing was published: {e}"
+                    "copal refused the page, nothing was published (a slug can be taken by a \
+                     page you cannot see; if so, choose another): {e}"
                 ))
             })?;
 

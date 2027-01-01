@@ -12,18 +12,18 @@ With [Docker](https://docs.docker.com/get-docker/) and [ollama](https://ollama.c
 
 ```bash
 # macOS / Linux
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/albedosehen/antumbra/releases/download/v0.6.1/antumbra-cli-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/albedosehen/antumbra/releases/download/v0.6.2/antumbra-cli-installer.sh | sh
 ```
 
 ```powershell
 # Windows (PowerShell)
-irm https://github.com/albedosehen/antumbra/releases/download/v0.6.1/antumbra-cli-installer.ps1 | iex
+irm https://github.com/albedosehen/antumbra/releases/download/v0.6.2/antumbra-cli-installer.ps1 | iex
 ```
 
 To check the archive yourself before anything runs, download it and the `.sha256` the release carries beside it, compare, and unpack the binary onto your PATH (the installer does the same comparison, against the sums built into the pinned script):
 
 ```bash
-v=v0.6.1; t=aarch64-apple-darwin   # or x86_64-apple-darwin, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu
+v=v0.6.2; t=aarch64-apple-darwin   # or x86_64-apple-darwin, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu
 curl --proto '=https' --tlsv1.2 -LsSfO "https://github.com/albedosehen/antumbra/releases/download/$v/antumbra-cli-$t.tar.xz"{,.sha256}
 shasum -a 256 -c "antumbra-cli-$t.tar.xz.sha256" && tar -xJf "antumbra-cli-$t.tar.xz"
 ```
@@ -129,6 +129,8 @@ docker compose -f docker/docker-compose.yml run --rm antumbra-mcp \
 ```
 
 Copy the printed JWT; it is your `ANTUMBRA_TOKEN`. `--operator` makes it this server's operator's: the console then also shows the substrate (shadows, boundaries, the loop) and may act on it. Leave it out for anyone else's token.
+
+For a phone or an app, mint a limited token instead: `--mint-token --only recall_memories,store_memory --user user:my-phone`. It calls those tools and nothing else, and sees only what is stored with it or in compartments shared with `user:my-phone` (`share_compartment`).
 
 A user id names one user in one workspace. The server refuses a token whose user already belongs to another workspace, so give each workspace's users their own ids (`user:default` here). The GitHub App's `user:github` is the one exception: it acts in every workspace it is installed in.
 
