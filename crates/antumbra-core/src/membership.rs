@@ -62,6 +62,10 @@ pub struct Member {
     /// When they joined, where that was recorded: a member from before roles
     /// has no date.
     pub joined_at: Option<DateTime<Utc>>,
+    /// The user of a limited token, who sees its own and shared compartments
+    /// and holds no role.
+    #[serde(default)]
+    pub guest: bool,
 }
 
 /// Whether `actor` may give `target` the role `to`, and why not. Only an owner

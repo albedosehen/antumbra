@@ -80,8 +80,31 @@ pub(crate) fn sanitize(s: &str) -> String {
     s.replace([':', '/', '\\', '|', ' '], "_")
 }
 
-/// Create or update a compartment (addressed by its id).
+/// Whether the record `id` maps to already holds another compartment: two ids
+/// that differ only in the characters [`sanitize`] folds share a record, and
+/// writing the second would hand the first one's memories to its owner.
+pub async fn is_taken(store: &Store, id: &CompartmentId) -> Result<bool> {
+    let held: Vec<String> = store
+        .query_rows(
+            &format!("SELECT VALUE key FROM type::record('{COMPARTMENT}', $record)"),
+            std::collections::BTreeMap::from([(
+                "record".to_string(),
+                serde_json::json!(sanitize(id.as_str())),
+            )]),
+        )
+        .await?;
+    Ok(held.iter().any(|key| key != id.as_str()))
+}
+
+/// Create or update a compartment (addressed by its id). Refused when another
+/// compartment holds its record ([`is_taken`]).
 pub async fn create(store: &Store, compartment: &Compartment) -> Result<()> {
+    if is_taken(store, &compartment.id).await? {
+        return Err(antumbra_core::AntumbraError::rejected(format!(
+            "compartment id {} is too close to one that exists; choose another name",
+            compartment.id.as_str()
+        )));
+    }
     store
         .put(
             COMPARTMENT,

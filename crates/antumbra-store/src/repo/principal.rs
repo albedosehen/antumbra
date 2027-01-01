@@ -71,6 +71,12 @@ pub async fn workspaces_of(store: &Store, user: &UserId) -> Result<Vec<TenantId>
 /// A new principal is given a role: the first person in a workspace is its
 /// owner and everyone after is a member. A system identity is nobody's owner.
 pub async fn provision(store: &Store, tenant: &TenantId, user: &UserId) -> Result<()> {
+    provision_as(store, tenant, user, false).await
+}
+
+/// [`provision`], as a guest or not. Both are one write, so that no guest is
+/// ever a member for a moment, or for good when a second write fails.
+async fn provision_as(store: &Store, tenant: &TenantId, user: &UserId, guest: bool) -> Result<()> {
     if let Some(row) = row_of(store, tenant, user).await? {
         if row.removed() {
             return Err(AntumbraError::rejected(
@@ -94,9 +100,12 @@ pub async fn provision(store: &Store, tenant: &TenantId, user: &UserId) -> Resul
     }
     let mut row = json!({ "tenant": tenant.as_str(), "user": user.as_str() });
     if !user.is_system() {
-        let first = people(store, tenant).await?.is_empty();
+        let first = !guest && people(store, tenant).await?.is_empty();
         row["role"] = json!(if first { Role::Owner } else { Role::Member }.as_str());
         row["joined_at"] = json!(chrono::Utc::now().to_rfc3339());
+    }
+    if guest {
+        row["guest"] = json!(true);
     }
     store.put(TABLE, key(tenant, user).as_str(), &row).await
 }
@@ -118,14 +127,13 @@ pub async fn provision_guest(store: &Store, tenant: &TenantId, user: &UserId) ->
                 "a limited token needs a workspace that someone is in already",
             ));
         }
-        provision(store, tenant, user).await?;
-        set(store, tenant, user, json!({ "guest": true })).await?;
+        provision_as(store, tenant, user, true).await?;
     }
     match row_of(store, tenant, user).await? {
         Some(row) if row.removed() => Err(AntumbraError::rejected(
             "you were removed from this workspace; ask one of its admins to let you back in",
         )),
-        Some(row) if row.guest == Some(true) => Ok(()),
+        Some(row) if row.is_guest() => Ok(()),
         _ => Err(AntumbraError::rejected(
             "this user is a member already; a limited token needs a user of its own",
         )),
@@ -150,6 +158,10 @@ struct Row {
 impl Row {
     fn removed(&self) -> bool {
         self.status.as_deref() == Some(REMOVED)
+    }
+
+    fn is_guest(&self) -> bool {
+        self.guest == Some(true)
     }
 
     fn role(&self) -> Option<Role> {
@@ -180,12 +192,21 @@ async fn row_of(store: &Store, tenant: &TenantId, user: &UserId) -> Result<Optio
     Ok(rows.into_iter().next())
 }
 
-/// Every person who is in the workspace now: not a system identity, not
-/// removed.
+/// Every person who is in the workspace now: not a system identity, not a
+/// guest, not removed. Who owns a workspace is asked of these.
 async fn people(store: &Store, tenant: &TenantId) -> Result<Vec<Row>> {
+    let mut rows = present(store, tenant).await?;
+    rows.retain(|r| !r.is_guest());
+    Ok(rows)
+}
+
+/// [`people`] and the guests.
+async fn present(store: &Store, tenant: &TenantId) -> Result<Vec<Row>> {
     let rows: Vec<Row> = store
         .query_rows(
-            &format!("SELECT user, role, joined_at, status FROM {TABLE} WHERE tenant = $tenant"),
+            &format!(
+                "SELECT user, role, joined_at, status, guest FROM {TABLE} WHERE tenant = $tenant"
+            ),
             std::collections::BTreeMap::from([("tenant".to_string(), json!(tenant.as_str()))]),
         )
         .await?;
@@ -242,6 +263,10 @@ pub async fn role_of(
     if row.removed() || user.is_system() {
         return Ok(None);
     }
+    // A guest's standing is no one's to raise, the operator's included.
+    if row.is_guest() {
+        return Ok(Some(Role::Member));
+    }
     let recorded = row.role();
     match recorded {
         Some(Role::Owner) => return Ok(recorded),
@@ -267,6 +292,14 @@ pub async fn role_of(
     Ok(Some(recorded.unwrap_or(Role::Member)))
 }
 
+/// Whether the pair is a guest ([`provision_guest`]). Asked in owner mode: a
+/// session does not read its own principal.
+pub async fn is_guest(store: &Store, tenant: &TenantId, user: &UserId) -> Result<bool> {
+    Ok(row_of(store, tenant, user)
+        .await?
+        .is_some_and(|row| row.is_guest()))
+}
+
 /// Whether the pair is a member now: provisioned, and not removed.
 pub async fn is_member(store: &Store, tenant: &TenantId, user: &UserId) -> Result<bool> {
     Ok(row_of(store, tenant, user)
@@ -275,12 +308,14 @@ pub async fn is_member(store: &Store, tenant: &TenantId, user: &UserId) -> Resul
 }
 
 /// The workspace's members, owners first, then admins, then by user id. A
-/// member with no role recorded yet is listed as a member.
+/// member with no role recorded yet is listed as a member. Guests are listed
+/// too, marked, so that an admin sees them and can remove them.
 pub async fn members(store: &Store, tenant: &TenantId) -> Result<Vec<Member>> {
-    let mut all: Vec<Member> = people(store, tenant)
+    let mut all: Vec<Member> = present(store, tenant)
         .await?
         .into_iter()
         .map(|r| Member {
+            guest: r.is_guest(),
             role: r.role().unwrap_or(Role::Member),
             joined_at: r
                 .joined_at
@@ -330,6 +365,8 @@ async fn keeps_an_owner(store: &Store, tenant: &TenantId, target: &UserId) -> Re
 }
 
 /// Give `target` the role `to`, as `actor` ([`membership::may_set_role`]).
+/// A guest is given none: its token is refused wherever a role counts, so a
+/// workspace it owned would have no one to run it.
 pub async fn set_role(
     store: &Store,
     tenant: &TenantId,
@@ -342,6 +379,14 @@ pub async fn set_role(
         standing(store, tenant, target).await?,
     );
     membership::may_set_role(acting, held, to)?;
+    if row_of(store, tenant, target)
+        .await?
+        .is_some_and(|row| row.is_guest())
+    {
+        return Err(AntumbraError::rejected(
+            "a limited token's user is a guest and holds no role",
+        ));
+    }
     if held == Role::Owner {
         keeps_an_owner(store, tenant, target).await?;
     }
@@ -767,5 +812,46 @@ mod tests {
         assert_eq!(role_of(&store, &t, &cy, false).await?, Some(Role::Member));
         assert!(removed(&store).await?.is_empty());
         Ok(())
+    }
+
+    /// A guest counts for nothing where the workspace's owner is asked for.
+    #[tokio::test]
+    async fn a_guest_neither_takes_nor_holds_a_role() -> Result<()> {
+        let store = mem_store().await?;
+        let t = TenantId::new("ws:home");
+        let (ada, phone) = (UserId::new("user:ada"), UserId::new("user:phone"));
+        // Alone, from before roles: still the owner with a guest beside them.
+        crate::testing::members_from_before_roles(&store, &t, &[&ada]).await?;
+        provision_guest(&store, &t, &phone).await?;
+        assert_eq!(role_of(&store, &t, &ada, false).await?, Some(Role::Owner));
+        // Nor does the operator's token make a guest an owner.
+        assert_eq!(role_of(&store, &t, &phone, true).await?, Some(Role::Member));
+        let Err(refused) = set_role(&store, &t, &ada, &phone, Role::Owner).await else {
+            return Err(AntumbraError::other("a guest was made an owner"));
+        };
+        assert!(refused.to_string().contains("guest"), "{refused}");
+        assert!(
+            remove(&store, &t, &ada, &ada).await.is_err(),
+            "the last owner left a guest behind"
+        );
+        // Listed and marked, and an owner can remove it for good.
+        let listed: Vec<(String, bool)> = members(&store, &t)
+            .await?
+            .into_iter()
+            .map(|m| (m.user.as_str().to_string(), m.guest))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("user:ada".to_string(), false),
+                ("user:phone".to_string(), true)
+            ]
+        );
+        assert!(is_guest(&store, &t, &phone).await?);
+        assert!(!is_guest(&store, &t, &ada).await?);
+        remove(&store, &t, &ada, &phone).await?;
+        assert!(provision_guest(&store, &t, &phone).await.is_err());
+        readmit(&store, &t, &ada, &phone).await?;
+        provision_guest(&store, &t, &phone).await
     }
 }

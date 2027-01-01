@@ -196,6 +196,10 @@ pub(crate) const OWN_COMPARTMENT: &str =
 /// token ([`crate::repo::principal::provision_guest`]), has neither the shared
 /// pool nor the hive.
 ///
+/// The compartment record is asked for only on a row that has a compartment:
+/// for a guest the first branch is false on a pool row, and the mapping of a
+/// missing key is an error that fails the whole read.
+///
 /// Its own compartment is read off the row's compartment record rather than
 /// asked as `compartment IN (SELECT VALUE key FROM compartment WHERE owner =
 /// $auth.user AND deleted_at IS NONE)`: the same compartment, owner and
@@ -209,7 +213,7 @@ pub(crate) const OWN_COMPARTMENT: &str =
 fn memory_select_without_hive() -> String {
     format!(
         "tenant_id = $auth.tenant AND ((compartment = NONE AND $auth.guest != true) \
-         OR ({OWN_COMPARTMENT}.owner = $auth.user AND {OWN_COMPARTMENT}.deleted_at IS NONE) \
+         OR (compartment != NONE AND {OWN_COMPARTMENT}.owner = $auth.user AND {OWN_COMPARTMENT}.deleted_at IS NONE) \
          OR compartment IN ({})",
         granted_compartments("$auth.tenant", "$auth.user")
     )
@@ -363,7 +367,7 @@ const HIVE_OFFER_PERMS: [(&str, &str); 4] = [
 /// to you with the `link` capability (not mere `reference`). Read visibility of
 /// the target is already enforced when an edge is resolved back to a memory.
 const EDGE_LINK_RULE: &str = "tenant_id = $auth.tenant AND to_id IN (SELECT VALUE key FROM memory \
-     WHERE tenant_id = $auth.tenant AND (compartment = NONE \
+     WHERE tenant_id = $auth.tenant AND ((compartment = NONE AND $auth.guest != true) \
      OR compartment IN (SELECT VALUE key FROM compartment WHERE tenant_id = $auth.tenant AND owner = $auth.user AND deleted_at IS NONE) \
      OR compartment IN (SELECT VALUE compartment FROM grant WHERE tenant_id = $auth.tenant AND grantee = $auth.user AND capability = 'link' AND deleted_at IS NONE)))";
 
@@ -1007,7 +1011,7 @@ mod tests {
     /// lists share with it, and reads exactly as it did written out whole.
     #[test]
     fn the_read_rule_is_unchanged_by_sharing_its_subqueries() -> Result<()> {
-        let before = r"tenant_id = $auth.tenant AND ((compartment = NONE AND $auth.guest != true) OR (type::record('compartment', string::replace(compartment, /[:\/\\| ]/, '_')).owner = $auth.user AND type::record('compartment', string::replace(compartment, /[:\/\\| ]/, '_')).deleted_at IS NONE) OR compartment IN (SELECT VALUE compartment FROM grant WHERE tenant_id = $auth.tenant AND grantee = $auth.user AND deleted_at IS NONE) OR (compartment IN (SELECT VALUE subject_id FROM hive_offer WHERE tenant_id = $auth.tenant AND subject_kind = 'compartment' AND status = 'accepted' AND offered_by IN (SELECT VALUE user FROM hive_membership WHERE tenant_id = $auth.tenant AND opted_in = true) AND $auth.tenant IN (SELECT VALUE tenant_id FROM hive WHERE enabled = true)) AND $auth.guest != true))";
+        let before = r"tenant_id = $auth.tenant AND ((compartment = NONE AND $auth.guest != true) OR (compartment != NONE AND type::record('compartment', string::replace(compartment, /[:\/\\| ]/, '_')).owner = $auth.user AND type::record('compartment', string::replace(compartment, /[:\/\\| ]/, '_')).deleted_at IS NONE) OR compartment IN (SELECT VALUE compartment FROM grant WHERE tenant_id = $auth.tenant AND grantee = $auth.user AND deleted_at IS NONE) OR (compartment IN (SELECT VALUE subject_id FROM hive_offer WHERE tenant_id = $auth.tenant AND subject_kind = 'compartment' AND status = 'accepted' AND offered_by IN (SELECT VALUE user FROM hive_membership WHERE tenant_id = $auth.tenant AND opted_in = true) AND $auth.tenant IN (SELECT VALUE tenant_id FROM hive WHERE enabled = true)) AND $auth.guest != true))";
         assert_eq!(memory_select_rule(), before);
         assert!(before.contains(&granted_compartments("$auth.tenant", "$auth.user")));
         assert!(before.contains(&hive_compartments("$auth.tenant")));

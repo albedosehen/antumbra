@@ -106,6 +106,9 @@ pub struct McpServer {
     /// Whether this call came with a limited token, whose tools the profile
     /// then is, without the exemption a hook's report has from it.
     limited: bool,
+    /// Whether the user is a guest, whoever's token this is: the workspace's
+    /// shared pool is not theirs to read or write.
+    guest: bool,
     /// The typed decider that answers "does this memory answer this query" as a
     /// calibrated probability, which is what lets recall say
     /// nothing rather than return the best of a bad lot. `None` = no floor runs
@@ -699,6 +702,13 @@ impl McpServer {
             .compartment
             .filter(|c| !c.trim().is_empty())
             .map(CompartmentId::new);
+        // A guest has no shared pool. Its document goes into its own space, as
+        // its memories do: under the pool's name, the upload below would put
+        // its text in place of the original of a pool document of that title.
+        let compartment = match compartment {
+            None if self.guest => Some(self.default_compartment.clone()),
+            named => named,
+        };
         // Ask before anything is archived. The ingest uploads the original first
         // and the engine refuses a chunk it may not write by silently persisting
         // nothing, so a refusal found afterwards would already have left the

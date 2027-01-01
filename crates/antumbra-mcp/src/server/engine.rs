@@ -85,6 +85,7 @@ impl McpServer {
             session: None,
             shared_bind: None,
             limited: false,
+            guest: false,
             decider: None,
             steward: Arc::new(Steward::default()),
             seen: Arc::default(),
@@ -185,6 +186,13 @@ impl McpServer {
             None => asked.clone(),
         }));
         call
+    }
+
+    /// This server for a user who is a guest, or not.
+    #[must_use]
+    pub fn for_guest(mut self, guest: bool) -> Self {
+        self.guest = guest;
+        self
     }
 
     /// This server for one request with a limited token: what it serves, cut

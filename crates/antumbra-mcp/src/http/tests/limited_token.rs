@@ -197,3 +197,186 @@ async fn a_limited_token_needs_a_user_of_its_own() -> anyhow::Result<()> {
     assert_eq!(status, StatusCode::FORBIDDEN, "{text}");
     Ok(())
 }
+
+/// Every read works for a guest while the shared pool holds rows, and shows
+/// none of them.
+#[tokio::test]
+async fn a_guest_reads_beside_a_shared_pool_it_does_not_see() -> anyhow::Result<()> {
+    use serde_json::json;
+    let st = state().await?;
+    let owner = token(WS, "user:owner")?;
+    home(&st, &owner).await?;
+    let pooled = json!({ "title": "Doc", "content": "pool plan document" });
+    let (status, text) = call(&st, &owner, "ingest_document", pooled).await?;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let all = McpServer::all_tool_names();
+    let names: Vec<&str> = all.iter().map(String::as_str).collect();
+    let phone = limited("user:phone", &names)?;
+    for (tool, args) in [
+        ("store_memory", json!({ "content": "mine" })),
+        ("list_memories", json!({})),
+        ("memory_tags", json!({})),
+        (
+            "recall_memories",
+            json!({ "query": "plan", "top_k": 20, "floor": 0.0 }),
+        ),
+        ("recall_documents", json!({ "query": "plan" })),
+        ("list_documents", json!({})),
+        ("workspace_stats", json!({})),
+        ("list_relics", json!({})),
+        ("behavior_candidates", json!({})),
+        ("bring_candidates", json!({})),
+        ("blast_radius", json!({ "service": "a/b/c" })),
+        ("leave_handoff", json!({ "content": "mine" })),
+        ("handoffs", json!({})),
+        ("list_behaviors", json!({})),
+    ] {
+        let (status, text) = call(&st, &phone, tool, args).await?;
+        assert_eq!(status, StatusCode::OK, "{tool}: {text}");
+        assert!(
+            !text.contains("pool plan") && !text.contains("private plan"),
+            "{tool}: {text}"
+        );
+    }
+    Ok(())
+}
+
+/// A copal that replays a create whose idempotency key it knows, refuses a
+/// second file at a path in use, and keeps each file's last text.
+#[derive(Default)]
+struct KeptFiles {
+    /// (key, path) of each file, whose id is its place here.
+    made: std::sync::Mutex<Vec<(String, String)>>,
+    texts: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
+}
+
+impl KeptFiles {
+    fn texts(&self) -> std::collections::BTreeMap<String, String> {
+        self.texts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl antumbra_copal::CopalTransport for KeptFiles {
+    fn post_json(
+        &self,
+        url: &str,
+        _credential: &antumbra_copal::CopalCredential,
+        body: &serde_json::Value,
+    ) -> antumbra_core::Result<serde_json::Value> {
+        if !url.ends_with("/v1/files") {
+            return Ok(serde_json::json!({ "access": body["access"] }));
+        }
+        let (key, path) = (
+            body["idempotency_key"].to_string(),
+            body["path"].to_string(),
+        );
+        let mut made = self
+            .made
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let at = match made.iter().position(|(k, _)| *k == key) {
+            Some(at) => at,
+            None if made.iter().any(|(_, p)| *p == path) => {
+                return Err(antumbra_core::AntumbraError::other("409: path in use"));
+            }
+            None => {
+                made.push((key, path));
+                made.len() - 1
+            }
+        };
+        Ok(serde_json::json!({ "id": format!("01file{at:020}"), "state": "draft" }))
+    }
+
+    fn put_bytes(
+        &self,
+        url: &str,
+        _credential: &antumbra_copal::CopalCredential,
+        _content_type: &str,
+        digest: &str,
+        body: &[u8],
+    ) -> antumbra_core::Result<serde_json::Value> {
+        self.texts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(url.to_string(), String::from_utf8_lossy(body).into_owned());
+        Ok(serde_json::json!({ "digest": digest, "state": "ready" }))
+    }
+}
+
+#[tokio::test]
+async fn a_guest_replaces_no_archived_file_it_cannot_see() -> anyhow::Result<()> {
+    use serde_json::json;
+    let files = Arc::new(KeptFiles::default());
+    let copal = antumbra_copal::CopalArchive::with_transport(
+        "127.0.0.1:9",
+        antumbra_copal::CopalTenancy::Shared("antumbra".into()),
+        files.clone(),
+    )
+    .with_render_origin(Some("http://render.example:8083".into()));
+    let st = state_archived(
+        antumbra_store::testing::mem_store().await?,
+        Arc::new(FixedEmbedder::new(EMBED_DIM)),
+        Some(Arc::new(copal)),
+    )
+    .await;
+    let owner = token(WS, "user:owner")?;
+    let page = |text: &str| json!({ "title": "Plan", "slug": "plan", "html": text });
+    let doc = |text: &str| json!({ "title": "Runbook", "content": text });
+    for (tool, args) in [
+        ("publish_relic", page("<p>owner page</p>")),
+        ("ingest_document", doc("owner text")),
+    ] {
+        let (status, text) = call(&st, &owner, tool, args).await?;
+        assert_eq!(status, StatusCode::OK, "{tool}: {text}");
+    }
+    let before = files.texts();
+    assert_eq!(before.len(), 2);
+
+    let tools = ["publish_relic", "ingest_document", "recall_documents"];
+    let phone = limited("user:phone", &tools)?;
+    let (status, _) = call(&st, &phone, "publish_relic", page("<p>phone page</p>")).await?;
+    assert_ne!(status, StatusCode::OK, "the slug is taken");
+    let (status, text) = call(&st, &phone, "ingest_document", doc("phone text")).await?;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let after = files.texts();
+    for (url, text) in &before {
+        assert_eq!(after.get(url), Some(text), "{url}");
+    }
+    // The phone's document is its own.
+    let find = json!({ "query": "text" });
+    let (_, text) = call(&st, &phone, "recall_documents", find.clone()).await?;
+    assert!(
+        text.contains("phone text") && !text.contains("owner text"),
+        "{text}"
+    );
+    let (_, text) = call(&st, &owner, "recall_documents", find).await?;
+    assert!(
+        text.contains("owner text") && !text.contains("phone text"),
+        "{text}"
+    );
+    Ok(())
+}
+
+/// `user_owner` and `user:owner` would share one compartment record.
+#[tokio::test]
+async fn a_user_id_that_folds_into_another_is_refused() -> anyhow::Result<()> {
+    use serde_json::json;
+    let st = state().await?;
+    let owner = token(WS, "user:owner")?;
+    home(&st, &owner).await?;
+    let recall = json!({ "query": "plan", "top_k": 20, "floor": 0.0 });
+    for taken in [
+        limited("user_owner", &["recall_memories"])?,
+        token(WS, "user_owner")?,
+    ] {
+        let (status, text) = call(&st, &taken, "recall_memories", recall.clone()).await?;
+        assert_ne!(status, StatusCode::OK, "{text}");
+        assert!(!text.contains("private plan"), "{text}");
+    }
+    let (_, text) = call(&st, &owner, "recall_memories", recall).await?;
+    assert!(text.contains("private plan"), "{text}");
+    Ok(())
+}

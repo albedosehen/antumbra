@@ -844,6 +844,8 @@ impl HttpState {
                 )
                 .into());
             }
+            let inbox = crate::default_compartment_of(&tenant, &user);
+            crate::free_to_use(&self.store, &inbox, &user).await?;
             principal::provision_guest(&self.store, &tenant, &user).await?;
             self.guests.lock().await.insert(identity.clone());
         }
@@ -917,7 +919,7 @@ impl HttpState {
         // lock in owner mode so it never races a signed-in request. The wait
         // for the lock and the work done holding it are traced apart: a first
         // call held up behind the chunker or the keeper shows as the wait.
-        let (default_compartment, embedder) = {
+        let (default_compartment, guest, embedder) = {
             let _guard = self
                 .auth
                 .lock()
@@ -937,6 +939,8 @@ impl HttpState {
                     .into());
                 }
                 let dc = crate::provision_identity(&self.store, &tenant, &user).await?;
+                let guest =
+                    antumbra_store::repo::principal::is_guest(&self.store, &tenant, &user).await?;
                 // This machine is a node in that user's fabric. A hosted server is
                 // not "nobody's machine": the agent's recall and store really are
                 // happening here, and if this box can train then it is where that
@@ -952,7 +956,7 @@ impl HttpState {
                 crate::register_node(&self.store, &tenant, &user, &self.host).await;
                 // Resolve the workspace's embedder under the owner connection.
                 let emb = self.embedder_for(&tenant).await;
-                anyhow::Ok((dc, emb))
+                anyhow::Ok((dc, guest, emb))
             }
             .instrument(crate::telemetry::session_stage("session provision"))
             .await?
@@ -972,7 +976,8 @@ impl HttpState {
             self.host.clone(),
             default_compartment,
             self.serve.clone(),
-        );
+        )
+        .for_guest(guest);
         if let Some(keeper) = keeper {
             mcp = mcp.with_session_keeper(keeper);
         }

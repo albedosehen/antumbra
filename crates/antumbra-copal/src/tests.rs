@@ -594,7 +594,15 @@ fn relic_archive(transport: Arc<FakeTransport>) -> CopalArchive {
 async fn a_relic_version_is_its_own_html_file() -> anyhow::Result<()> {
     let t = Arc::new(FakeTransport::happy());
     let got = relic_archive(t.clone())
-        .put_relic("ws:one", "ceiling", 2, "The Ceiling", "<p>page</p>", true)
+        .put_relic(
+            "ws:one",
+            "user:a",
+            "ceiling",
+            2,
+            "The Ceiling",
+            "<p>page</p>",
+            true,
+        )
         .await?;
     assert_eq!(got.file_id, "01k6f2x9q3w8e5r7t1y4z6a8b0");
 
@@ -630,23 +638,32 @@ async fn a_retried_publish_replays_its_version_and_the_next_one_does_not() -> an
             other => bail!("{other:?}"),
         }
     };
-    let publish = |workspace: &'static str, number: u32| async move {
+    let publish = |workspace: &'static str, owner: &'static str, number: u32| async move {
         let t = Arc::new(FakeTransport::happy());
         relic_archive(t.clone())
-            .put_relic(workspace, "ceiling", number, "t", "a", false)
+            .put_relic(workspace, owner, "ceiling", number, "t", "a", false)
             .await?;
         key(&t.calls())
     };
-    let first = publish("ws:one", 1).await?;
-    assert_eq!(first, publish("ws:one", 1).await?, "a retry replays");
+    let first = publish("ws:one", "user:a", 1).await?;
+    assert_eq!(
+        first,
+        publish("ws:one", "user:a", 1).await?,
+        "a retry replays"
+    );
     assert_ne!(
         first,
-        publish("ws:one", 2).await?,
+        publish("ws:one", "user:a", 2).await?,
         "the next version is new"
     );
     assert_ne!(
         first,
-        publish("ws:two", 1).await?,
+        publish("ws:one", "user:b", 1).await?,
+        "another owner is new"
+    );
+    assert_ne!(
+        first,
+        publish("ws:two", "user:a", 1).await?,
         "another workspace is new"
     );
     assert!(first.starts_with("antumbra-relic-"));
