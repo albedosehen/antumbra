@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.4 - 2027-01-02
+
+What 0.6.3 set out to fix. Its fix for limited tokens held in a small store only.
+
+### Fixes
+
+- **A recall with a limited token still took a little over a second**, and still missed the pieces of the memories shared with it, in a workspace of more than about a thousand pieces. SurrealDB 4 reads the whole workspace when it is asked for a list of compartments. The search asks for one compartment at a time now (#643).
+- **The same for a member who can read little of a large workspace**, on a server with SurrealDB 4 (#643).
+
+### Known limits
+
+- 0.6.3's limits stand.
+
 ## 0.6.3 - 2027-01-01
 
 A limited token finds what is shared with it faster, and finds it deep in a long memory too.
