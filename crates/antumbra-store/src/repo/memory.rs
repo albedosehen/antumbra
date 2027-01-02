@@ -33,6 +33,7 @@ use crate::dto::parse_dt;
 use crate::error::map;
 use crate::fusion::{rrf_fuse, DEFAULT_RRF_K};
 use crate::knn::{candidate_pool, search_effort};
+use crate::repo::memory_chunk::{readable_compartments, remember_walk, walk_key, walks, WalkKey};
 use crate::repo::sync::{ChangeAction, ChangeEvent};
 use crate::store::Store;
 
@@ -713,6 +714,14 @@ async fn dense_scored(
     probes: &[Vec<f32>],
 ) -> Result<Vec<Scored>> {
     let calibrating = !probes.is_empty();
+    if !calibrating {
+        if let Some((places, key)) = guest_places(store, tenant).await? {
+            match guest_scored(store, tenant, &places, query_vec, k, network, GUEST_MAX).await? {
+                Some(hits) => return Ok(hits),
+                None => remember_walk(key),
+            }
+        }
+    }
     let fields = if calibrating {
         "key, deleted_at, embedding"
     } else {
@@ -760,6 +769,90 @@ async fn dense_scored(
     Ok(hits)
 }
 
+/// The most memories [`guest_scored`] reads before it leaves a guest to the
+/// index walk.
+const GUEST_MAX: usize = 2000;
+
+/// The compartments a guest's session reads, when its legs are to read those
+/// and nothing else, and the key to remember it by when they hold too much.
+/// `None` for a member, in the owner view, and for a guest found lately to
+/// read more than [`GUEST_MAX`] memories, whom the legs for everyone serve.
+async fn guest_places(store: &Store, tenant: &TenantId) -> Result<Option<(Vec<String>, WalkKey)>> {
+    let Some(session) = store.session().filter(|s| s.guest) else {
+        return Ok(None);
+    };
+    let places = readable_compartments(store, tenant, &session).await?;
+    let key = walk_key(TABLE, tenant, &session.user, &places);
+    Ok((!walks(&key)).then_some((places, key)))
+}
+
+/// The query of [`guest_scored`] for one compartment, bound as `$place`. One
+/// compartment to a query, as in the piece search: given a list, the engine
+/// reads the whole workspace.
+fn guest_surql(network: bool, limit: usize) -> String {
+    let also = if network {
+        " AND network = $network"
+    } else {
+        ""
+    };
+    format!(
+        "SELECT key, deleted_at, \
+         IF embedding != NONE THEN vector::similarity::cosine(embedding, $vector) END AS score \
+         FROM {TABLE} WHERE tenant_id = $tenant AND compartment = $place{also} LIMIT {limit}"
+    )
+}
+
+/// The dense leg of a guest, exactly: the live memories of the compartments it
+/// may read, scored here. A guest reads few of a workspace's memories, and the
+/// index walk goes on until it has the pool it was asked for, so it walks the
+/// whole index and runs the read rule on every memory. `None` when there are
+/// more than `max`, for the walk.
+///
+/// The list of compartments decides what is read, never what is visible: the
+/// engine applies the read rule to these rows too.
+async fn guest_scored(
+    store: &Store,
+    tenant: &TenantId,
+    places: &[String],
+    query_vec: &[f32],
+    k: usize,
+    network: Option<MemoryNetwork>,
+    max: usize,
+) -> Result<Option<Vec<Scored>>> {
+    #[derive(Deserialize)]
+    struct Row {
+        key: String,
+        #[serde(default)]
+        deleted_at: Option<String>,
+        #[serde(default)]
+        score: Option<f64>,
+    }
+    let mut vars = leg_vars(tenant, query_vec, network);
+    let mut rows: Vec<Row> = Vec::new();
+    for place in places {
+        vars.insert("place".to_string(), serde_json::json!(place));
+        let surql = guest_surql(network.is_some(), max + 1 - rows.len());
+        let more: Vec<Row> = store.query_rows(&surql, vars.clone()).await?;
+        rows.extend(more);
+        if rows.len() > max {
+            return Ok(None);
+        }
+    }
+    let mut hits: Vec<Scored> = rows
+        .into_iter()
+        .filter(|r| r.deleted_at.is_none())
+        .filter_map(|r| {
+            Some(Scored {
+                score: r.score? as f32,
+                key: r.key,
+            })
+        })
+        .collect();
+    hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+    hits.truncate(k);
+    Ok(Some(hits))
+}
+
 /// The chunk leg as `(memory key, score)` pieces, nearest first: the cosine the
 /// engine has from the index, or, with `probes`, the calibrated score, which
 /// reads each piece's vector.
@@ -797,6 +890,9 @@ async fn sparse_keys(
         #[serde(default)]
         deleted_at: Option<String>,
     }
+    if let Some((places, _)) = guest_places(store, tenant).await? {
+        return guest_words(store, tenant, &places, query_text, k, network).await;
+    }
     let network = network.map(|n| n.as_str());
     let rows: Vec<Row> = crate::lexical::any_word(
         store,
@@ -808,6 +904,72 @@ async fn sparse_keys(
         network,
     )
     .await?;
+    Ok(rows
+        .into_iter()
+        .filter(|r| r.deleted_at.is_none())
+        .map(|r| r.key)
+        .collect())
+}
+
+/// The query of [`guest_words`] for one compartment, bound as `$place`. The
+/// engine would take the full-text index first, whatever else is asked, and so
+/// every memory of the workspace with one of the words in it. The hint makes
+/// it read the compartment and match there; the score is the same.
+fn guest_words_surql(network: bool, k: usize) -> String {
+    let also = if network {
+        " AND network = $network"
+    } else {
+        ""
+    };
+    format!(
+        "SELECT key, deleted_at, search::score(1) AS score FROM {TABLE} \
+         WITH INDEX memory_tenant_compartment_idx, memory_content_fts \
+         WHERE tenant_id = $tenant AND compartment = $place \
+         AND content @1,OR@ $terms{also} \
+         ORDER BY score DESC LIMIT {k}"
+    )
+}
+
+/// The lexical leg of a guest: the ranking [`sparse_keys`] gives, read from
+/// the compartments the guest may read and nowhere else. Common words match
+/// most of a workspace, and the read rule would run on each match. It reads
+/// every memory of those compartments, so a guest lent a great many is served
+/// by the full-text index instead, once the dense leg has found that out.
+async fn guest_words(
+    store: &Store,
+    tenant: &TenantId,
+    places: &[String],
+    query_text: &str,
+    k: usize,
+    network: Option<MemoryNetwork>,
+) -> Result<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Row {
+        key: String,
+        #[serde(default)]
+        deleted_at: Option<String>,
+        score: f64,
+    }
+    let terms = antumbra_core::query::lexical_terms(query_text);
+    if terms.is_empty() || k == 0 {
+        return Ok(Vec::new());
+    }
+    let surql = guest_words_surql(network.is_some(), k);
+    let mut vars = std::collections::BTreeMap::from([
+        ("tenant".to_string(), serde_json::json!(tenant.as_str())),
+        ("terms".to_string(), serde_json::json!(terms)),
+    ]);
+    if let Some(net) = network {
+        vars.insert("network".to_string(), serde_json::json!(net.as_str()));
+    }
+    let mut rows: Vec<Row> = Vec::new();
+    for place in places {
+        vars.insert("place".to_string(), serde_json::json!(place));
+        let more: Vec<Row> = store.query_rows(&surql, vars.clone()).await?;
+        rows.extend(more);
+    }
+    rows.sort_by(|a, b| b.score.total_cmp(&a.score));
+    rows.truncate(k);
     Ok(rows
         .into_iter()
         .filter(|r| r.deleted_at.is_none())

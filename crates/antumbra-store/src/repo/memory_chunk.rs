@@ -321,7 +321,7 @@ async fn search(
     let rows = k.saturating_mul(ROWS_PER_MEMORY).clamp(k, MAX_ROWS);
     if let Some(session) = store.session() {
         let readable = readable_compartments(store, tenant, &session).await?;
-        let key = walk_key(tenant, &session.user, &readable);
+        let key = walk_key(TABLE, tenant, &session.user, &readable);
         if !walks(&key) {
             match exact(
                 store,
@@ -538,20 +538,26 @@ pub(crate) async fn readable_compartments(
     Ok(list)
 }
 
-type WalkKey = (String, String, u64);
+pub(crate) type WalkKey = (&'static str, String, String, u64);
 
-/// The sessions found to read more than the exact search takes, by tenant,
-/// user and the list of compartments they read, and when.
+/// The sessions found to read more than the exact search takes, by the table
+/// searched, tenant, user and the list of compartments they read, and when.
 fn walkers() -> &'static std::sync::Mutex<HashMap<WalkKey, Instant>> {
     static WALKERS: OnceLock<std::sync::Mutex<HashMap<WalkKey, Instant>>> = OnceLock::new();
     WALKERS.get_or_init(Default::default)
 }
 
-fn walk_key(tenant: &TenantId, user: &UserId, readable: &[String]) -> WalkKey {
+pub(crate) fn walk_key(
+    table: &'static str,
+    tenant: &TenantId,
+    user: &UserId,
+    readable: &[String],
+) -> WalkKey {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     readable.hash(&mut h);
     (
+        table,
         tenant.as_str().to_string(),
         user.as_str().to_string(),
         h.finish(),
@@ -560,7 +566,7 @@ fn walk_key(tenant: &TenantId, user: &UserId, readable: &[String]) -> WalkKey {
 
 /// Whether this session is searched by the walk for now. A changed list of
 /// compartments is a new key, so a grant or a revoke is seen at once.
-fn walks(key: &WalkKey) -> bool {
+pub(crate) fn walks(key: &WalkKey) -> bool {
     walkers()
         .lock()
         .ok()
@@ -568,7 +574,7 @@ fn walks(key: &WalkKey) -> bool {
         .is_some_and(|at| at.elapsed() < WALK_FOR)
 }
 
-fn remember_walk(key: WalkKey) {
+pub(crate) fn remember_walk(key: WalkKey) {
     if let Ok(mut m) = walkers().lock() {
         if m.len() > 10_000 {
             m.clear();

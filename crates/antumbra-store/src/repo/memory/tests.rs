@@ -850,3 +850,149 @@ async fn each_part_of_a_compound_query_finds_its_own_memory() -> Result<()> {
     );
     Ok(())
 }
+
+/// A guest's dense and lexical legs find what the same legs find for it over
+/// the whole workspace: the live memories lent to it and its own, and neither
+/// the shared pool's nor another member's.
+#[tokio::test]
+async fn a_guests_legs_read_only_what_it_may() -> anyhow::Result<()> {
+    use crate::repo::{compartment, principal};
+    use antumbra_core::{Capability, Compartment, CompartmentId, Grant, UserId};
+    let store = crate::testing::mem_store().await?;
+    let tenant = TenantId::new("ws:guest");
+    let (owner, guest) = (UserId::new("user:owner"), UserId::new("user:phone"));
+    crate::testing::members(&store, &tenant, &[&owner]).await?;
+    principal::provision_guest(&store, &tenant, &guest).await?;
+    let now = chrono::Utc::now();
+    for (id, who) in [
+        ("comp:private", &owner),
+        ("comp:lent", &owner),
+        ("comp:phone", &guest),
+    ] {
+        let c = Compartment::new(
+            CompartmentId::new(id),
+            tenant.clone(),
+            who.clone(),
+            "c",
+            now,
+        );
+        compartment::create(&store, &c).await?;
+    }
+    compartment::grant(
+        &store,
+        &Grant {
+            tenant: tenant.clone(),
+            compartment: CompartmentId::new("comp:lent"),
+            grantee: guest.clone(),
+            capability: Capability::Reference,
+            granted_by: owner.clone(),
+            created_at: now,
+            updated_at: now,
+            deleted_at: None,
+        },
+    )
+    .await?;
+    // Cosine to the query falls with `off`.
+    let at = |off: f32| {
+        let mut v = vec![0.0; crate::schema::EMBED_DIM];
+        v[0] = 1.0;
+        v[1] = off;
+        v
+    };
+    for (id, place, off, says) in [
+        (
+            "memory:private",
+            Some("comp:private"),
+            0.0,
+            "the red kettle",
+        ),
+        ("memory:pool", None, 0.1, "the red kettle"),
+        ("memory:gone", Some("comp:lent"), 0.2, "the red kettle"),
+        ("memory:near", Some("comp:lent"), 0.3, "a kettle"),
+        ("memory:mine", Some("comp:phone"), 0.6, "the red kettle"),
+        ("memory:far", Some("comp:lent"), 2.0, "the garden"),
+    ] {
+        let mut m = Memory::new(id, tenant.clone(), MemoryNetwork::World, says, 0.8, now)
+            .with_embedding(at(off));
+        if let Some(c) = place {
+            m = m.in_compartment(CompartmentId::new(c));
+        }
+        upsert(&store, &m).await?;
+    }
+    soft_delete(&store, &tenant, &MemoryId::new("memory:gone"), now).await?;
+
+    let query = at(0.0);
+    let keys = |hits: Vec<Scored>| hits.into_iter().map(|h| h.key).collect::<Vec<_>>();
+    let expected = ["memory:near", "memory:mine", "memory:far"];
+    store.signin_as(&tenant, &guest, true).await?;
+    let world = Some(MemoryNetwork::World);
+    for network in [None, world] {
+        let found = dense_scored(&store, &tenant, &query, 5, network, &[]).await?;
+        assert!(found[0].score > found[1].score, "nearest first");
+        assert_eq!(keys(found), expected);
+    }
+    let words = sparse_keys(&store, &tenant, "a red kettle", 5, None).await?;
+    assert_eq!(words, ["memory:mine", "memory:near"], "best match first");
+    assert_eq!(
+        sparse_keys(&store, &tenant, "a red kettle", 5, world).await?,
+        words
+    );
+    let bank = Some(MemoryNetwork::Bank);
+    assert!(sparse_keys(&store, &tenant, "kettle", 5, bank)
+        .await?
+        .is_empty());
+    let none = dense_scored(&store, &tenant, &query, 5, Some(MemoryNetwork::Bank), &[]).await?;
+    assert!(none.is_empty());
+    let first = dense_scored(&store, &tenant, &query, 1, None, &[]).await?;
+    assert_eq!(keys(first), expected[..1]);
+    // A guest who reads more than the cap is left to the legs for everyone,
+    // which find the same, and is remembered.
+    let Some((places, key)) = guest_places(&store, &tenant).await? else {
+        anyhow::bail!("a marked guest reads by place");
+    };
+    let over = guest_scored(&store, &tenant, &places, &query, 5, None, 3).await?;
+    assert!(over.is_none(), "four rows, the forgotten one among them");
+    remember_walk(key);
+    assert!(guest_places(&store, &tenant).await?.is_none());
+    let left = dense_scored(&store, &tenant, &query, 5, None, &[]).await?;
+    assert_eq!(keys(left), expected);
+    // The walk, for a guest the caller did not mark.
+    store.signin(&tenant, &guest).await?;
+    let walked = dense_scored(&store, &tenant, &query, 5, None, &[]).await?;
+    assert_eq!(keys(walked), expected);
+    assert_eq!(
+        sparse_keys(&store, &tenant, "a red kettle", 5, None).await?,
+        words
+    );
+    Ok(())
+}
+
+/// Both legs of a guest read a compartment through the index on the workspace
+/// and the compartment, not every memory of the workspace: no small store
+/// shows the difference.
+#[tokio::test]
+async fn a_guests_legs_read_one_compartment_by_its_index() -> anyhow::Result<()> {
+    let store = crate::testing::mem_store().await?;
+    let vector = vec![1.0; crate::schema::EMBED_DIM];
+    for network in [None, Some(MemoryNetwork::World)] {
+        let mut vars = leg_vars(&TenantId::new("ws:plan"), &vector, network);
+        vars.insert("place".to_string(), serde_json::json!("comp:lent"));
+        vars.insert("terms".to_string(), serde_json::json!("red kettle"));
+        for surql in [
+            guest_surql(network.is_some(), 11),
+            guest_words_surql(network.is_some(), 11),
+        ] {
+            let plan = store
+                .client()
+                .query_with_vars(&format!("{surql} EXPLAIN"), vars.clone())
+                .await?
+                .to_string();
+            assert!(
+                plan.contains("memory_tenant_compartment_idx")
+                    && plan.contains("['ws:plan', 'comp:lent']"),
+                "{surql}: {plan}"
+            );
+        }
+    }
+    Ok(())
+}

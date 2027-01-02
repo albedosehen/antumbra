@@ -381,7 +381,7 @@ async fn a_member_who_reads_little_is_searched_exactly_and_sees_only_what_it_may
         found.iter().all(|(m, _)| m != "memory:private"),
         "{found:?}"
     );
-    assert!(!walks(&walk_key(&tenant, &member, &readable)));
+    assert!(!walks(&walk_key(TABLE, &tenant, &member, &readable)));
     // The list decides what is cheap to read, never what is visible.
     let forged = vec!["comp:owner-private".to_string()];
     let Some(read) = exact(
@@ -403,6 +403,7 @@ async fn a_member_who_reads_little_is_searched_exactly_and_sees_only_what_it_may
 
     store.signin(&tenant, &owner).await?;
     let key = walk_key(
+        TABLE,
         &tenant,
         &owner,
         &readable_compartments(&store, &tenant, &of(&owner, false)).await?,
