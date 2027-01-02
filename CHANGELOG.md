@@ -9,9 +9,12 @@ What 0.6.3 set out to fix. Its fix for limited tokens held in a small store only
 - **A recall with a limited token still took a little over a second**, and still missed the pieces of the memories shared with it, in a workspace of more than about a thousand pieces. SurrealDB 4 reads the whole workspace when it is asked for a list of compartments. The search asks for one compartment at a time now (#643).
 - **The same for a member who can read little of a large workspace**, on a server with SurrealDB 4 (#643).
 
+- **A limited token's search of whole memories and of words** went through the whole workspace as well. Both read only the compartments the token may read, so a recall no longer slows as the rest of the workspace grows (#639).
+
 ### Known limits
 
-- 0.6.3's limits stand.
+- **A limited token's search of documents** still goes through the workspace's index. What it finds is right, but it slows as the workspace grows (#639).
+- 0.6.2's limits stand.
 
 ## 0.6.3 - 2027-01-01
 
