@@ -529,3 +529,34 @@ async fn a_guest_is_searched_only_where_it_may_read() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+/// Each place of the exact search is read through the index on the workspace
+/// and the compartment, both of them. Reading on the workspace alone finds the
+/// same pieces and takes time by the size of the workspace, which no small
+/// store shows.
+#[tokio::test]
+async fn the_exact_search_reads_only_the_place_it_asks_for() -> anyhow::Result<()> {
+    let store = crate::testing::mem_store().await?;
+    let long = Duration::from_secs(10);
+    for (pool, read) in [
+        (false, "['ws:plan', 'comp:lent']"),
+        (true, "['ws:plan', NONE]"),
+    ] {
+        for network in [None, Some(MemoryNetwork::World)] {
+            let mut vars = search_vars(&TenantId::new("ws:plan"), &axis(1), network);
+            vars.insert("place".to_string(), json!("comp:lent"));
+            let surql = place_surql(pool, network.is_some(), 11, long)
+                .replace(&format!(" TIMEOUT {}ns", long.as_nanos()), " EXPLAIN");
+            let plan = store
+                .client()
+                .query_with_vars(&surql, vars)
+                .await?
+                .to_string();
+            assert!(
+                plan.contains("memory_chunk_tenant_compartment_idx") && plan.contains(read),
+                "pool {pool}, network {network:?}: {plan}"
+            );
+        }
+    }
+    Ok(())
+}

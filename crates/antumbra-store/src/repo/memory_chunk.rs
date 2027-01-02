@@ -423,17 +423,40 @@ async fn walk(
     Ok(pieces)
 }
 
-/// The exact search: every piece of `readable`, and of the shared pool where
-/// `pool` says to, scored by cosine here and cut to the `rows` nearest. `None` when there are more
-/// than `max` of them, for the walk to search instead.
+/// The query of the exact search for one place: the pieces of the compartment
+/// bound as `$place`, or of the shared pool, scored against `$vector`.
 ///
-/// The shared pool and the compartments are read by two queries: OR'd
-/// together the planner reads the whole workspace and filters it, and an
-/// empty list read alone does the same, so it is not read at all.
+/// One place to a query. The engine reads `compartment = $place` through the
+/// index on the workspace and the compartment, and nothing else. Given a list
+/// (`compartment INSIDE $places`) or an `OR`, it reads every piece of the
+/// workspace and runs the read rule on each: for a guest lent 80 pieces, 0.07
+/// s against 1 s in a workspace of 1,240 pieces and 13 s in one of 16,240 (a
+/// debug build).
+fn place_surql(pool: bool, network: bool, limit: usize, timeout: Duration) -> String {
+    let place = if pool { "NONE" } else { "$place" };
+    let also = if network {
+        " AND network = $network"
+    } else {
+        ""
+    };
+    format!(
+        "SELECT memory, vector::similarity::cosine(embedding, $vector) AS score \
+         FROM {TABLE} WHERE tenant_id = $tenant AND compartment = {place}{also} \
+         LIMIT {limit} TIMEOUT {}ns",
+        timeout.as_nanos().max(1)
+    )
+}
+
+/// The exact search: every piece of `readable`, and of the shared pool where
+/// `pool` says to, scored by cosine here and cut to the `rows` nearest. `None`
+/// when there are more than `max` of them, for the walk to search instead.
+///
+/// The places are read one after another ([`place_surql`]) within `timeout`
+/// for all of them. Past it, what was found so far is the answer, so the pool,
+/// which may be the largest, comes last.
 ///
 /// A guest reads no shared pool, and the engine would run the read rule on
-/// every piece of it to find none: `LIMIT` counts the pieces that pass. That
-/// took the whole timeout, and the compartments were never searched.
+/// every piece of it to find none: `LIMIT` counts the pieces that pass.
 #[allow(clippy::too_many_arguments)]
 async fn exact(
     store: &Store,
@@ -446,60 +469,33 @@ async fn exact(
     timeout: Duration,
     max: usize,
 ) -> Result<Option<Vec<(String, f32)>>> {
-    let also = if network.is_some() {
-        " AND network = $network"
-    } else {
-        ""
-    };
-    let select = |place: &str, limit: usize| {
-        format!(
-            "SELECT memory, vector::similarity::cosine(embedding, $vector) AS score \
-             FROM {TABLE} WHERE tenant_id = $tenant AND {place}{also} \
-             LIMIT {limit} TIMEOUT {}ns",
-            timeout.as_nanos().max(1)
-        )
-    };
     #[derive(Deserialize)]
     struct Scored {
         memory: String,
         #[serde(default)]
         score: Option<f64>,
     }
+    let started = Instant::now();
     let mut vars = search_vars(tenant, vector, network);
-    let mut hits = Vec::new();
-    if pool {
-        let Some(shared) = bounded::<Scored>(
-            store,
-            &select("compartment = NONE", max + 1),
-            vars.clone(),
-            timeout,
-        )
-        .await?
-        else {
-            return Ok(Some(Vec::new()));
+    let mut hits: Vec<Scored> = Vec::new();
+    for place in readable.iter().map(Some).chain(pool.then_some(None)) {
+        let left = timeout.saturating_sub(started.elapsed());
+        if let Some(place) = place {
+            vars.insert("place".to_string(), json!(place));
+        }
+        let surql = place_surql(
+            place.is_none(),
+            network.is_some(),
+            max + 1 - hits.len(),
+            left,
+        );
+        let Some(more) = bounded::<Scored>(store, &surql, vars.clone(), timeout).await? else {
+            break;
         };
-        hits = shared;
-    }
-    if hits.len() > max {
-        return Ok(None);
-    }
-    if !readable.is_empty() {
-        vars.insert("readable".to_string(), json!(readable));
-        let left = max + 1 - hits.len();
-        let Some(more) = bounded::<Scored>(
-            store,
-            &select("compartment INSIDE $readable", left),
-            vars,
-            timeout,
-        )
-        .await?
-        else {
-            return Ok(Some(Vec::new()));
-        };
-        if hits.len() + more.len() > max {
+        hits.extend(more);
+        if hits.len() > max {
             return Ok(None);
         }
-        hits.extend(more);
     }
     let mut pieces: Vec<(String, f32)> = hits
         .into_iter()

@@ -202,9 +202,8 @@ async fn chunk_acl_cost() -> Result<()> {
 
 /// The chunk search a session gets, end to end: the exact search over the
 /// shared pool and the compartments it reads when they are few, the walk
-/// otherwise. Prints which index each exact query reads through, then the
-/// first search for each session (for the owner, the one that finds it reads
-/// too much and remembers it) and the median of the rest.
+/// otherwise. Prints the first search for each session (for the owner, the one
+/// that finds it reads too much and remembers it) and the median of the rest.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "a timing harness; run by hand"]
 async fn readable_set_cost() -> Result<()> {
@@ -228,31 +227,6 @@ async fn readable_set_cost() -> Result<()> {
         };
         store.signin_as(&tenant, user, session.guest).await?;
         let readable = readable_compartments(&store, &tenant, &session).await?;
-        for (label, place) in [
-            ("shared pool", "compartment = NONE"),
-            ("compartments", "compartment INSIDE $readable"),
-        ] {
-            let surql = format!(
-                "SELECT memory FROM memory_chunk WHERE tenant_id = $tenant AND {place} EXPLAIN"
-            );
-            let vars = BTreeMap::from([
-                ("tenant".to_string(), json!(tenant.as_str())),
-                ("readable".to_string(), json!(readable)),
-            ]);
-            let plan = serde_json::to_string(
-                &store
-                    .client()
-                    .query_with_vars(&surql, vars)
-                    .await
-                    .map_err(map)?,
-            )?;
-            let index = plan
-                .split("\"index\":\"")
-                .nth(1)
-                .and_then(|s| s.split('"').next())
-                .unwrap_or("none");
-            println!("{name:<15} {label:<13} reads through {index}");
-        }
         let t = Instant::now();
         let first = nearest_scored(&store, &tenant, &queries[0], 30, None).await?;
         let first_ms = t.elapsed().as_secs_f64() * 1e3;
