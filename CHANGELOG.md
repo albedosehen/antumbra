@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.3 - 2027-01-01
+
+A limited token finds what is shared with it faster, and finds it deep in a long memory too.
+
+### Fixes
+
+- **A recall with a limited token took a little over a second each time**, and never searched the pieces of the memories shared with it. The search went through the shared pool and the hive first, where a guest may read nothing, until its timeout. It looks only where a guest may read now (#636).
+
+### Release
+
+- **The Intel Mac build is made on Apple silicon.** It was the slowest part of a release, up to two and a half hours on GitHub's Intel Macs (#637).
+
+### Known limits
+
+- **A limited token's search of whole memories and of documents** still goes through the workspace's index until it has enough it may read. What it finds is right, but it slows as the workspace grows (#639).
+- 0.6.2's limits stand.
+
 ## 0.6.2 - 2027-01-01
 
 A phone or an app can be given a token that opens a few tools and only the memories shared with it, in place of one that opens everything.

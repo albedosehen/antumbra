@@ -15,9 +15,12 @@
 use std::time::Instant;
 
 use super::*;
-use crate::repo::{compartment, memory};
+use crate::repo::{compartment, hive, memory};
 use crate::schema::EMBED_DIM;
-use antumbra_core::{Compartment, CompartmentId, UserId};
+use antumbra_core::{
+    Capability, Compartment, CompartmentId, Grant, Hive, HiveMembership, HiveOffer, OfferStatus,
+    OfferedKind, UserId,
+};
 
 /// xorshift64*, so the corpus is the same on every run without a dependency.
 struct Rng(u64);
@@ -45,15 +48,19 @@ fn median(mut xs: Vec<f64>) -> f64 {
 }
 
 const PIECES: usize = 8;
+/// Memories in the compartment granted to the guest.
+const LENT: usize = 10;
 
 /// The corpus both harnesses measure: `n` memories in the owner's own
-/// compartment and ten in the shared pool, eight pieces each, and nine
-/// query vectors.
+/// compartment, which the hive offers every member, ten in the shared pool and
+/// ten in a compartment granted to a guest, eight pieces each, and nine query
+/// vectors.
 struct Corpus {
     store: Store,
     tenant: TenantId,
     owner: UserId,
     member: UserId,
+    guest: UserId,
     queries: Vec<Vec<f32>>,
 }
 
@@ -74,10 +81,47 @@ async fn corpus() -> Result<Corpus> {
         &Compartment::new(mine.clone(), tenant.clone(), owner.clone(), "default", now),
     )
     .await?;
+    let guest = UserId::new("user:guest");
+    crate::repo::principal::provision_guest(&store, &tenant, &guest).await?;
+    let lent = CompartmentId::new("comp:lent");
+    compartment::create(
+        &store,
+        &Compartment::new(lent.clone(), tenant.clone(), owner.clone(), "lent", now),
+    )
+    .await?;
+    compartment::grant(
+        &store,
+        &Grant {
+            tenant: tenant.clone(),
+            compartment: lent.clone(),
+            grantee: guest.clone(),
+            capability: Capability::Reference,
+            granted_by: owner.clone(),
+            created_at: now,
+            updated_at: now,
+            deleted_at: None,
+        },
+    )
+    .await?;
+    hive::set_enabled(&store, &Hive::new(tenant.clone(), true, now)).await?;
+    hive::set_membership(
+        &store,
+        &HiveMembership::new(tenant.clone(), owner.clone(), true, now),
+    )
+    .await?;
+    let mut offer = HiveOffer::new(
+        tenant.clone(),
+        OfferedKind::Compartment,
+        mine.as_str(),
+        owner.clone(),
+        now,
+    );
+    offer.status = OfferStatus::Accepted;
+    hive::offer(&store, &offer).await?;
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let shared = 10;
     let started = Instant::now();
-    for i in 0..n + shared {
+    for i in 0..n + shared + LENT {
         let mut m = Memory::new(
             format!("memory:bench-{i}"),
             tenant.as_str(),
@@ -89,6 +133,8 @@ async fn corpus() -> Result<Corpus> {
         .with_embedding(rng.vector());
         if i < n {
             m = m.in_compartment(mine.as_str());
+        } else if i >= n + shared {
+            m = m.in_compartment(lent.as_str());
         }
         memory::upsert(&store, &m).await?;
         let vectors = (0..PIECES).map(|_| rng.vector()).collect();
@@ -96,8 +142,8 @@ async fn corpus() -> Result<Corpus> {
     }
     println!(
         "{} memories, {} pieces ({} in the shared pool), written in {:.0} s",
-        n + shared,
-        (n + shared) * PIECES,
+        n + shared + LENT,
+        (n + shared + LENT) * PIECES,
         shared * PIECES,
         started.elapsed().as_secs_f64()
     );
@@ -107,6 +153,7 @@ async fn corpus() -> Result<Corpus> {
         tenant,
         owner,
         member,
+        guest,
         queries,
     })
 }
@@ -120,6 +167,7 @@ async fn chunk_acl_cost() -> Result<()> {
         tenant,
         owner,
         member,
+        guest: _,
         queries,
     } = corpus().await?;
     let k = 30;
@@ -165,11 +213,21 @@ async fn readable_set_cost() -> Result<()> {
         tenant,
         owner,
         member,
+        guest,
         queries,
     } = corpus().await?;
-    for (name, user) in [("owner", &owner), ("member", &member)] {
-        store.signin(&tenant, user).await?;
-        let readable = readable_compartments(&store, &tenant, user).await?;
+    for (name, user, guest) in [
+        ("owner", &owner, false),
+        ("member", &member, false),
+        ("guest, unmarked", &guest, false),
+        ("guest", &guest, true),
+    ] {
+        let session = Session {
+            user: user.clone(),
+            guest,
+        };
+        store.signin_as(&tenant, user, session.guest).await?;
+        let readable = readable_compartments(&store, &tenant, &session).await?;
         for (label, place) in [
             ("shared pool", "compartment = NONE"),
             ("compartments", "compartment INSIDE $readable"),
@@ -193,7 +251,7 @@ async fn readable_set_cost() -> Result<()> {
                 .nth(1)
                 .and_then(|s| s.split('"').next())
                 .unwrap_or("none");
-            println!("{name:<7} {label:<13} reads through {index}");
+            println!("{name:<15} {label:<13} reads through {index}");
         }
         let t = Instant::now();
         let first = nearest_scored(&store, &tenant, &queries[0], 30, None).await?;
@@ -205,7 +263,7 @@ async fn readable_set_cost() -> Result<()> {
             rest.push(t.elapsed().as_secs_f64() * 1e3);
         }
         println!(
-            "{name:<7} {} compartments  first search {first_ms:>7.1} ms ({} pieces)  then {:>7.1} ms",
+            "{name:<15} {} compartments  first search {first_ms:>7.1} ms ({} pieces)  then {:>7.1} ms",
             readable.len(),
             first.len(),
             median(rest)

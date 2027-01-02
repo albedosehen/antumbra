@@ -22,5 +22,10 @@ install-updater = false
 # GitHub stopped offering the macOS 14 Apple silicon runner dist picks for
 # aarch64-apple-darwin ("The configuration 'macos-14-arm64-us-default' is not
 # supported"), which failed the v0.2.7 release; macOS 15 is Apple silicon too.
+#
+# x86_64-apple-darwin is cross-built there as well. On GitHub's Intel Macs its
+# build took 118 minutes for v0.6.1 and 152 for v0.6.2, and the release waits
+# for the slowest target.
 [dist.github-custom-runners]
 aarch64-apple-darwin = "macos-15"
+x86_64-apple-darwin = "macos-15"

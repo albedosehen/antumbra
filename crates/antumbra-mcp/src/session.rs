@@ -25,16 +25,19 @@ pub struct SessionKeeper {
     store: Store,
     tenant: TenantId,
     user: UserId,
+    guest: bool,
     signed_in_at: Mutex<Instant>,
 }
 
 impl SessionKeeper {
-    /// For a `store` the caller has just signed in as `(tenant, user)`.
-    pub fn new(store: Store, tenant: TenantId, user: UserId) -> Arc<Self> {
+    /// For a `store` the caller has just signed in as `(tenant, user)`, who is
+    /// a guest or not ([`Store::signin_as`]).
+    pub fn new(store: Store, tenant: TenantId, user: UserId, guest: bool) -> Arc<Self> {
         Arc::new(Self {
             store,
             tenant,
             user,
+            guest,
             signed_in_at: Mutex::new(Instant::now()),
         })
     }
@@ -71,7 +74,9 @@ impl SessionKeeper {
         if !Self::is_stale(*signed_in_at, now) {
             return Ok(false);
         }
-        self.store.signin(&self.tenant, &self.user).await?;
+        self.store
+            .signin_as(&self.tenant, &self.user, self.guest)
+            .await?;
         *signed_in_at = now;
         Ok(true)
     }
@@ -108,7 +113,7 @@ mod tests {
     #[tokio::test]
     async fn a_stale_session_is_signed_in_again_and_a_fresh_one_left_alone() -> anyhow::Result<()> {
         let store = signed_in("ws:t", "user:u").await?;
-        let keeper = SessionKeeper::new(store, TenantId::new("ws:t"), UserId::new("user:u"));
+        let keeper = SessionKeeper::new(store, TenantId::new("ws:t"), UserId::new("user:u"), false);
         assert!(!keeper.refresh_if_stale().await?, "just signed in");
         let later = Instant::now() + REFRESH_AFTER + Duration::from_secs(1);
         assert!(
