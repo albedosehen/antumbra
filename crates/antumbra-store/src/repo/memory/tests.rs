@@ -945,6 +945,17 @@ async fn a_guests_legs_read_only_what_it_may() -> anyhow::Result<()> {
     assert!(none.is_empty());
     let first = dense_scored(&store, &tenant, &query, 1, None, &[]).await?;
     assert_eq!(keys(first), expected[..1]);
+    // A guest who reads more than the cap is left to the legs for everyone,
+    // which find the same, and is remembered.
+    let Some((places, key)) = guest_places(&store, &tenant).await? else {
+        anyhow::bail!("a marked guest reads by place");
+    };
+    let over = guest_scored(&store, &tenant, &places, &query, 5, None, 3).await?;
+    assert!(over.is_none(), "four rows, the forgotten one among them");
+    remember_walk(key);
+    assert!(guest_places(&store, &tenant).await?.is_none());
+    let left = dense_scored(&store, &tenant, &query, 5, None, &[]).await?;
+    assert_eq!(keys(left), expected);
     // The walk, for a guest the caller did not mark.
     store.signin(&tenant, &guest).await?;
     let walked = dense_scored(&store, &tenant, &query, 5, None, &[]).await?;
